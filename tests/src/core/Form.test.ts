@@ -542,7 +542,7 @@ describe('Form disable and enable', () => {
 		expect(events).toStrictEqual(['disable:first', 'disable:second'])
 	})
 
-	it('does not reevaluate when every requested field is already in that state', () => {
+	it('skips reevaluation when every requested field is already in that state', () => {
 		const calls = new ValidationCounter()
 		const form = new Form({
 			fields: [
@@ -1489,7 +1489,7 @@ describe('Form destroy', () => {
 		expect(form.emitter.destroyed).toBe(true)
 	})
 
-	it('does nothing the second time it is called', () => {
+	it('ignores a second destroy call', () => {
 		const form = new Form(SCHEMA)
 		const abandons = createRecorder<FormEventMap['abandon']>()
 		form.emitter.on('abandon', abandons.handler)

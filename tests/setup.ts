@@ -1,4 +1,5 @@
 import type { JSONValue } from '@orkestrel/contract'
+import type { MatrixCase, MatrixSubject, StateScenario } from '@orkestrel/test'
 import {
 	attempt,
 	isArray,
@@ -19,9 +20,11 @@ import type {
 	FormField,
 	FormInterface,
 	FormSchema,
+	FormStatus,
+	FormSubmission,
 	FormValues,
 } from '@src/core'
-import { EMAIL_PATTERN, isFormError, serializeForm } from '@src/core'
+import { createForm, EMAIL_PATTERN, FORM_STATUSES, isFormError, serializeForm } from '@src/core'
 
 export interface AnswerCase {
 	readonly answer: boolean
@@ -903,4 +906,453 @@ export const FACTORY_SCHEMA: FormSchema = {
 		{ control: 'text', name: 'email', label: 'Email', rule: { required: true, email: true } },
 		{ control: 'confirm', name: 'terms', label: 'I accept the terms', rule: { required: true } },
 	],
+}
+
+/** Names the two matrix surfaces modeled in `tests/fixtures/matrices/form.md`. */
+export type FormMatrixSurface = 'core' | 'browser'
+
+/** Names the lifecycle states of a `Form` including active submission preparation. */
+export type CoreLifecycleState = FormStatus | 'pending'
+
+/** Names every lifecycle door on `FormInterface`. */
+export type CoreLifecycleEvent =
+	| 'fill'
+	| 'touch'
+	| 'invalidate'
+	| 'disable'
+	| 'enable'
+	| 'prepare'
+	| 'accept'
+	| 'abort'
+	| 'submit'
+	| 'clear'
+	| 'destroy'
+
+/** Names the synchronization states of a `FormBinding`. */
+export type BindingLifecycleState = 'bound' | 'pressing' | 'deferred' | 'busy' | 'destroyed'
+
+/** Names every DOM and API door on `FormBinding`. */
+export type BindingLifecycleEvent =
+	| 'input'
+	| 'blur'
+	| 'pointerdown'
+	| 'release-commit'
+	| 'release-prevented'
+	| 'focusin'
+	| 'submit'
+	| 'reset'
+	| 'refresh'
+	| 'destroy'
+
+/** Lists the surfaces declared by the form decision matrix. */
+export const FORM_MATRIX_SURFACES: readonly FormMatrixSurface[] = Object.freeze(['core', 'browser'])
+
+/** Lists every `Form` core lifecycle state in transition-model order. */
+export const CORE_LIFECYCLE_STATES: readonly CoreLifecycleState[] = Object.freeze([
+	...FORM_STATUSES,
+	'pending',
+])
+
+/** Lists every `FormInterface` lifecycle door. */
+export const CORE_LIFECYCLE_EVENTS: readonly CoreLifecycleEvent[] = Object.freeze([
+	'fill',
+	'touch',
+	'invalidate',
+	'disable',
+	'enable',
+	'prepare',
+	'accept',
+	'abort',
+	'submit',
+	'clear',
+	'destroy',
+])
+
+/** Lists every `(valid, receipt)` guard assignment for the `core` transition check. */
+export const CORE_LIFECYCLE_GUARDS: readonly MatrixSubject[] = Object.freeze(
+	(['yes', 'no'] as const).flatMap((valid) =>
+		(['absent', 'current', 'stale'] as const).map((receipt) =>
+			Object.freeze({ surface: 'core', valid, receipt }),
+		),
+	),
+)
+
+/** Lists every `FormBinding` browser synchronization state. */
+export const BINDING_LIFECYCLE_STATES: readonly BindingLifecycleState[] = Object.freeze([
+	'bound',
+	'pressing',
+	'deferred',
+	'busy',
+	'destroyed',
+])
+
+/** Lists every `FormBinding` DOM and lifecycle door. */
+export const BINDING_LIFECYCLE_EVENTS: readonly BindingLifecycleEvent[] = Object.freeze([
+	'input',
+	'blur',
+	'pointerdown',
+	'release-commit',
+	'release-prevented',
+	'focusin',
+	'submit',
+	'reset',
+	'refresh',
+	'destroy',
+])
+
+/** Lists every `(valid, defer)` guard assignment for the `browser` transition check. */
+export const BINDING_LIFECYCLE_GUARDS: readonly MatrixSubject[] = Object.freeze(
+	(['yes', 'no'] as const).flatMap((valid) =>
+		(['yes', 'no'] as const).map((defer) => Object.freeze({ surface: 'browser', valid, defer })),
+	),
+)
+
+/**
+ * Lists every reachable `(from, event, valid, defer)` subject driven against real `FormBinding`
+ * instances in the browser and verified against `scanMatrixIdle`.
+ */
+export const BROWSER_MATRIX_SUBJECTS: readonly MatrixSubject[] = Object.freeze(
+	BINDING_LIFECYCLE_STATES.flatMap((from) =>
+		BINDING_LIFECYCLE_EVENTS.flatMap((event) =>
+			BINDING_LIFECYCLE_GUARDS.flatMap((guard) => {
+				if ((from === 'pressing' || from === 'deferred') && guard.defer === 'no') return []
+				return [Object.freeze({ ...guard, from, event })]
+			}),
+		),
+	),
+)
+
+const CORE_SCENARIO_SCHEMA: FormSchema = Object.freeze({
+	fields: Object.freeze([
+		Object.freeze({
+			control: 'text',
+			name: 'email',
+			rule: Object.freeze({ required: true, email: true }),
+		}),
+		Object.freeze({
+			control: 'text',
+			name: 'tag',
+			rule: Object.freeze({ required: true }),
+		}),
+	]),
+})
+
+/** Owns one real `Form` instance and receipts for `StateScenario` transitions. */
+export class CoreScenarioHarness {
+	readonly #form: FormInterface
+	readonly #foreign: FormSubmission
+	#receipt: FormSubmission | undefined
+
+	constructor() {
+		this.#form = createForm(CORE_SCENARIO_SCHEMA)
+		const peer = createForm({ fields: [{ control: 'text', name: 'email' }] })
+		const prepared = peer.prepare()
+		if (!prepared.success) {
+			peer.destroy()
+			throw new Error('Failed to create foreign receipt')
+		}
+		this.#foreign = prepared.value
+		peer.destroy()
+	}
+
+	get form(): FormInterface {
+		return this.#form
+	}
+
+	get receipt(): FormSubmission | undefined {
+		return this.#receipt
+	}
+
+	get foreign(): FormSubmission {
+		return this.#foreign
+	}
+
+	arrange(state: CoreLifecycleState): void {
+		if (state === 'editing') return
+		this.#form.fill({ email: 'ada@example.com', tag: 'ok' })
+		if (state === 'pending') {
+			const prepared = this.#form.prepare()
+			if (!prepared.success) throw new Error('Expected valid form to prepare')
+			this.#receipt = prepared.value
+			return
+		}
+		if (state === 'settled') {
+			const submitted = this.#form.submit()
+			if (!submitted.success) throw new Error('Expected valid form to settle')
+			return
+		}
+		this.#form.destroy()
+	}
+
+	prepareValid(): void {
+		this.#form.fill({ email: 'ada@example.com', tag: 'ok' })
+		const prepared = this.#form.prepare()
+		if (prepared.success) this.#receipt = prepared.value
+	}
+
+	destroy(): void {
+		this.#form.destroy()
+	}
+}
+
+/** Creates a fresh {@link CoreScenarioHarness}. */
+export function createCoreScenarioHarness(): CoreScenarioHarness {
+	return new CoreScenarioHarness()
+}
+
+/** Reads the current {@link CoreLifecycleState} from a live {@link FormInterface}. */
+export function readCoreLifecycleState(form: FormInterface): CoreLifecycleState {
+	if (form.status !== 'editing') return form.status
+	return form.pending === undefined ? 'editing' : 'pending'
+}
+
+/** Drives one real `Form` subject and returns its observed `MatrixCase`. */
+export function driveCoreMatrixCase(subject: MatrixSubject): MatrixCase {
+	const from = String(subject.from)
+	const event = String(subject.event)
+	const valid = subject.valid === 'yes'
+	const receiptMode = String(subject.receipt)
+	const harness = new CoreScenarioHarness()
+	try {
+		if (from === 'editing') {
+			if (valid) harness.form.fill({ email: 'ada@example.com', tag: 'ok' })
+		} else if (from === 'pending') {
+			harness.arrange('pending')
+			if (!valid) harness.form.fill('tag', undefined)
+		} else if (from === 'settled') {
+			harness.arrange('settled')
+		} else {
+			if (valid) harness.form.fill({ email: 'ada@example.com', tag: 'ok' })
+			harness.form.destroy()
+		}
+
+		const submission =
+			receiptMode === 'current'
+				? (harness.receipt ?? harness.foreign)
+				: receiptMode === 'stale'
+					? harness.foreign
+					: undefined
+
+		const outcome = executeCoreMatrixEvent(
+			harness,
+			event,
+			receiptMode === 'absent' ? undefined : submission,
+			harness.foreign,
+		)
+		const observed = { to: readCoreLifecycleState(harness.form), outcome }
+		return {
+			label: `${from}/${event}/valid=${String(subject.valid)}/receipt=${receiptMode}`,
+			subject,
+			observed,
+		}
+	} finally {
+		harness.destroy()
+	}
+}
+
+function executeCoreMatrixEvent(
+	harness: CoreScenarioHarness,
+	event: string,
+	invalidateReceipt: FormSubmission | undefined,
+	fallbackReceipt: FormSubmission,
+): string {
+	const call = attempt(() => {
+		switch (event) {
+			case 'fill':
+				harness.form.fill('tag', 'updated')
+				return 'applied'
+			case 'touch':
+				harness.form.touch('email')
+				return 'applied'
+			case 'invalidate':
+				return harness.form.invalidate('email', 'External refusal', invalidateReceipt)
+					? 'applied'
+					: 'rejected'
+			case 'disable':
+				harness.form.disable('tag')
+				return 'applied'
+			case 'enable':
+				harness.form.enable('tag')
+				return 'applied'
+			case 'prepare':
+				return harness.form.prepare().success ? 'prepared' : 'rejected'
+			case 'accept':
+				return harness.form.accept(invalidateReceipt ?? fallbackReceipt) ? 'accepted' : 'rejected'
+			case 'abort':
+				return harness.form.abort(invalidateReceipt ?? fallbackReceipt) ? 'aborted' : 'rejected'
+			case 'submit':
+				return harness.form.submit().success ? 'settled' : 'rejected'
+			case 'clear':
+				harness.form.clear()
+				return 'reset'
+			case 'destroy': {
+				const before = harness.form.status
+				harness.form.destroy()
+				return before === 'editing' ? 'abandoned' : 'ignored'
+			}
+			default:
+				throw new Error(`Unknown core event: ${event}`)
+		}
+	})
+	if (call.success) return call.value
+	if (isFormError(call.error)) return 'refused'
+	throw call.error
+}
+
+/** Drives every `(from, event, valid, receipt)` combination against real `Form` instances. */
+export function collectCoreMatrixCases(): readonly MatrixCase[] {
+	const raw = CORE_LIFECYCLE_STATES.flatMap((from) =>
+		CORE_LIFECYCLE_EVENTS.flatMap((event) =>
+			CORE_LIFECYCLE_GUARDS.map((guard) => driveCoreMatrixCase({ ...guard, from, event })),
+		),
+	)
+	return raw
+}
+
+/** Builds typed `StateScenario` transitions covering `Form` lifecycle paths. */
+export function buildCoreStateScenarios(): ReadonlyArray<
+	StateScenario<CoreLifecycleState, CoreLifecycleEvent, CoreScenarioHarness>
+> {
+	return [
+		{
+			transition: {
+				name: 'editing prepares into pending when valid',
+				from: 'editing',
+				event: 'prepare',
+				to: 'pending',
+			},
+			arrange: (harness) => harness.form.fill({ email: 'ada@example.com', tag: 'ok' }),
+			act: (harness) => {
+				expectPrepared(harness.form.prepare())
+			},
+			assert: (harness, to) => {
+				if (readCoreLifecycleState(harness.form) !== to) {
+					throw new Error('Expected form to enter pending')
+				}
+			},
+		},
+		{
+			transition: {
+				name: 'editing refuses prepare when invalid and stays editing',
+				from: 'editing',
+				event: 'prepare',
+				to: 'editing',
+			},
+			arrange: () => undefined,
+			act: (harness) => {
+				if (harness.form.prepare().success) throw new Error('Expected invalid prepare to fail')
+			},
+			assert: (harness, to) => {
+				if (readCoreLifecycleState(harness.form) !== to || !harness.form.touched.has('email')) {
+					throw new Error('Expected failed prepare to touch email and stay editing')
+				}
+			},
+		},
+		{
+			transition: {
+				name: 'pending accepts current receipt back into editing and updates baseline',
+				from: 'pending',
+				event: 'accept',
+				to: 'editing',
+			},
+			arrange: (harness) => harness.arrange('pending'),
+			act: (harness) => {
+				const receipt = harness.receipt
+				if (receipt === undefined || !harness.form.accept(receipt)) {
+					throw new Error('Expected current receipt to accept')
+				}
+			},
+			assert: (harness, to) => {
+				if (readCoreLifecycleState(harness.form) !== to || harness.form.dirty) {
+					throw new Error('Expected accept to return to editing with clean dirty state')
+				}
+			},
+		},
+		{
+			transition: {
+				name: 'pending aborts current receipt back into editing',
+				from: 'pending',
+				event: 'abort',
+				to: 'editing',
+			},
+			arrange: (harness) => harness.arrange('pending'),
+			act: (harness) => {
+				const receipt = harness.receipt
+				if (receipt === undefined || !harness.form.abort(receipt)) {
+					throw new Error('Expected current receipt to abort')
+				}
+			},
+			assert: (harness, to) => {
+				if (readCoreLifecycleState(harness.form) !== to || !harness.receipt?.signal.aborted) {
+					throw new Error('Expected abort to return to editing and abort signal')
+				}
+			},
+		},
+		{
+			transition: {
+				name: 'pending clear aborts receipt and returns to editing',
+				from: 'pending',
+				event: 'clear',
+				to: 'editing',
+			},
+			arrange: (harness) => harness.arrange('pending'),
+			act: (harness) => harness.form.clear(),
+			assert: (harness, to) => {
+				if (readCoreLifecycleState(harness.form) !== to || harness.form.dirty) {
+					throw new Error('Expected clear to abort receipt and restore baseline')
+				}
+			},
+		},
+		{
+			transition: {
+				name: 'editing submits valid answers into terminal settled',
+				from: 'editing',
+				event: 'submit',
+				to: 'settled',
+			},
+			arrange: (harness) => harness.form.fill({ email: 'ada@example.com', tag: 'ok' }),
+			act: (harness) => {
+				if (!harness.form.submit().success) throw new Error('Expected valid submit to settle')
+			},
+			assert: (harness, to) => {
+				if (readCoreLifecycleState(harness.form) !== to) {
+					throw new Error('Expected form to be settled')
+				}
+			},
+		},
+		{
+			transition: {
+				name: 'pending destroys into terminal abandoned',
+				from: 'pending',
+				event: 'destroy',
+				to: 'abandoned',
+			},
+			arrange: (harness) => harness.arrange('pending'),
+			act: (harness) => harness.form.destroy(),
+			assert: (harness, to) => {
+				if (readCoreLifecycleState(harness.form) !== to || !harness.receipt?.signal.aborted) {
+					throw new Error('Expected destroy to abandon form and abort receipt')
+				}
+			},
+		},
+		{
+			transition: {
+				name: 'settled stays settled on repeated destroy',
+				from: 'settled',
+				event: 'destroy',
+				to: 'settled',
+			},
+			arrange: (harness) => harness.arrange('settled'),
+			act: (harness) => harness.form.destroy(),
+			assert: (harness, to) => {
+				if (readCoreLifecycleState(harness.form) !== to) {
+					throw new Error('Expected settled to remain terminal')
+				}
+			},
+		},
+	]
+}
+
+function expectPrepared(result: { readonly success: boolean }): void {
+	if (!result.success) throw new Error('Expected preparation to succeed')
 }

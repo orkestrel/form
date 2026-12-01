@@ -32,7 +32,7 @@ describe('open list reset and presentation', () => {
 		}
 	})
 
-	it('does not emit write for an unchanged list reset', () => {
+	it('emits no write for an unchanged list reset', () => {
 		const fixture = createNativeFormFixture(
 			{ fields: [{ control: 'list', name: 'to', default: ['a'] }] },
 			'<form><select multiple name="to"><option selected value="a">A</option></select></form>',
@@ -102,7 +102,7 @@ describe('open list reset and presentation', () => {
 		}
 	})
 
-	it('does not reset a select moved to another form by a clear listener', () => {
+	it('leaves a select moved to another form by a clear listener untouched', () => {
 		const fixture = createNativeFormFixture(
 			{ fields: [{ control: 'list', name: 'to' }] },
 			'<form><select multiple name="to"><option selected value="a">A</option></select></form><form data-other></form>',
@@ -281,7 +281,7 @@ describe('native binding', () => {
 		}
 	})
 
-	it('does not repeat a covered minimum when native step also fails', () => {
+	it('omits repeating a covered minimum when native step also fails', () => {
 		const fixture = createNativeFormFixture(
 			{ fields: [{ name: 'count', control: 'number', rule: { minimum: 5 } }] },
 			'<form><input name="count" type="number" step="2"></form>',
@@ -697,7 +697,7 @@ describe('native binding', () => {
 		}
 	})
 
-	it('explicit refresh replaces unreadable numeric text with the document answer', async () => {
+	it('replaces unreadable numeric text with the document answer on explicit refresh', async () => {
 		const fixture = createNativeFormFixture(
 			{ fields: [{ name: 'count', control: 'number' }] },
 			'<form><input type="number" name="count"></form>',
@@ -1099,7 +1099,7 @@ describe('native binding', () => {
 		}
 	})
 
-	it('does not dispatch a receipt consumed during the core prepare notification', () => {
+	it('withholds dispatching a receipt consumed during the core prepare notification', () => {
 		const fixture = createNativeFormFixture({ fields: [] }, '<form></form>')
 		const submissions = createRecorder<readonly [FormSubmission, HTMLElement | undefined]>()
 		fixture.binding.emitter.on('submit', submissions.handler)

@@ -178,28 +178,26 @@ describe('parseForm', () => {
 	})
 
 	it('owns the whole parsed schema and refuses structural or semantic faults', () => {
+		const group = { name: 'profile', label: 'Profile' }
+		const choice = { value: 'news', label: 'News' }
+		const defaults = ['news']
 		const input = {
-			groups: [{ name: 'profile', label: 'Profile' }],
+			groups: [group],
 			fields: [
 				{
 					control: 'checkbox',
 					name: 'topics',
 					group: 'profile',
-					choices: [{ value: 'news', label: 'News' }],
-					default: ['news'],
+					choices: [choice],
+					default: defaults,
 				},
 			],
 		}
 		const parsed = parseForm(input)
 
-		const group = input.groups[0]
-		if (group !== undefined) group.label = 'Changed'
-		const field = input.fields[0]
-		if (field !== undefined) {
-			const choice = field.choices[0]
-			if (choice !== undefined) choice.label = 'Changed'
-			field.default.push('other')
-		}
+		group.label = 'Changed'
+		choice.label = 'Changed'
+		defaults.push('other')
 
 		expect(parsed).toEqual({
 			groups: [{ name: 'profile', label: 'Profile' }],

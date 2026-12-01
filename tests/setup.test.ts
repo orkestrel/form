@@ -1,10 +1,12 @@
-import { readList, measureLongest, countText, countLeaves } from './setup.js'
+import type { FormValues } from '@src/core'
 import {
 	FIELD_CONTROLS,
+	Form,
 	RULE_MESSAGES,
 	appliesRule,
 	auditSchema,
 	evaluateField,
+	isFormError,
 	matchesField,
 	serializeForm,
 } from '@src/core'
@@ -13,73 +15,57 @@ import { describe, expect, it } from 'vitest'
 import {
 	ANSWER_CASES,
 	CHANGED_CASES,
+	CoreScenarioHarness,
 	MATRIX_FIELDS,
 	MATRIX_RULES,
 	MATRIX_VALUES,
 	RULE_APPLICABILITY,
 	STRING_FIELDS,
+	ValidationCounter,
+	ValidationGate,
+	ValidationSequence,
+	buildCoreStateScenarios,
+	collectCoreMatrixCases,
+	collectStrings,
+	countLeaves,
+	countText,
+	createAccessorMeta,
 	createCheckboxLimit,
 	createChoiceBudgetSchema,
+	createCoreScenarioHarness,
+	createFailure,
+	createFailureSchema,
 	createFieldBudgetSchema,
 	createGroupBudgetSchema,
+	createListValidator,
 	createMatrixCase,
 	createMatrixField,
+	createMaximumCase,
+	createMinimumCase,
 	createNameBudgetCases,
 	createNodeBudgetSchema,
 	createNodePopulationSchema,
+	createRepeatValidator,
 	createSequenceValidator,
 	createStringBudgetCases,
 	createTextBudgetSchema,
 	createTextPopulationSchema,
+	driveCoreMatrixCase,
+	failSerialization,
+	matchPassword,
+	measureLongest,
 	passValidation,
+	readCoreLifecycleState,
+	readList,
+	receiveAbandonment,
+	refusalsOf,
+	validateAddress,
+	validateAddresses,
+	validateBusiness,
 } from './setup.js'
 
 const BOUNDARY_STRING = 'x'.repeat(STRING_LIMIT)
 const OVERSIZED_STRING = 'x'.repeat(STRING_LIMIT + 1)
-
-/**
- * Read a field value as the list it holds, or as an empty list when it holds a scalar.
- *
- * @param value - The field value to read.
- * @returns The list entries, or an empty list.
- */
-
-/**
- * Collect every string a serialized schema retains, including record keys.
- *
- * @remarks
- * This walks the JSON projection rather than the typed schema, so it reaches every retained site
- * without repeating the site list the fixture builders write to.
- *
- * @param schema - The schema to project and walk.
- * @returns Every retained string in traversal order.
- */
-
-/**
- * Measure the longest string a schema retains.
- *
- * @param schema - The schema to measure.
- * @returns The greatest retained string length, or zero when the schema retains none.
- */
-
-/**
- * Count the code units a schema's fields retain across their controls, names, and metadata.
- *
- * @remarks
- * This sums the produced strings, where the budget builders derive their sizes by subtracting a
- * reserved overhead from a requested total. The measurement and the budget builders disagree on
- * any arithmetic slip.
- *
- * @param schema - The schema to measure.
- * @returns The retained code-unit total.
- */
-
-/**
- * Count the leaves a schema's field metadata holds, where a list contributes its entries.
- *
- * @param schema - The schema to measure.
- * @returns The metadata leaf total.
- */
 
 describe('answer and change tables', () => {
 	it('marks every falsy answer as answered and every blank string as unanswered', () => {
@@ -311,5 +297,143 @@ describe('custom validator fixtures', () => {
 		expect(fresh(undefined, {})).toBe('Not yet')
 		expect(createSequenceValidator([])(undefined, {})).toBe(true)
 		expect(passValidation()).toBe(true)
+	})
+
+	it('covers minimum and maximum control bounds directly across every field control', () => {
+		for (const control of FIELD_CONTROLS) {
+			const [minRule, minPass, minFail] = createMinimumCase(control)
+			const [maxRule, maxPass, maxFail] = createMaximumCase(control)
+			const minField = createMatrixField(control, minRule)
+			const maxField = createMatrixField(control, maxRule)
+
+			expect(evaluateField(minField, minPass, {})).toStrictEqual([])
+			expect(evaluateField(minField, minFail, {}).map((error) => error.rule)).toStrictEqual(
+				appliesRule(control, 'minimum') ? ['minimum'] : [],
+			)
+			expect(evaluateField(maxField, maxPass, {})).toStrictEqual([])
+			expect(evaluateField(maxField, maxFail, {}).map((error) => error.rule)).toStrictEqual(
+				appliesRule(control, 'maximum') ? ['maximum'] : [],
+			)
+		}
+	})
+
+	it('exposes ValidationSequence, ValidationGate, and ValidationCounter state helpers', () => {
+		const sequence = new ValidationSequence(['First', true])
+		expect([sequence.next(), sequence.next(), sequence.next()]).toStrictEqual(['First', true, true])
+
+		const gate = new ValidationGate()
+		const error = new Error('boom')
+		expect(gate.active).toBe(false)
+		expect(gate.error).toBeUndefined()
+		gate.active = true
+		gate.error = error
+		expect(gate.active).toBe(true)
+		expect(gate.error).toBe(error)
+
+		const counter = new ValidationCounter()
+		expect(counter.count).toBe(0)
+		expect([counter.next(), counter.next(), counter.count]).toStrictEqual([1, 2, 2])
+	})
+
+	it('constructs validator, accessor, serialization, and failure fixture helpers', () => {
+		const boom = new Error('boom')
+		expect(() => createFailure(boom)()).toThrow(boom)
+
+		const seen: FormValues[] = []
+		const repeat = createRepeatValidator(seen)
+		expect(repeat('secret', { repeat: 'secret' })).toBe(true)
+		expect(repeat('secret', { repeat: 'other' })).toBe('Both entries must match')
+		expect(seen).toHaveLength(2)
+
+		const listCalls: unknown[] = []
+		const listValidator = createListValidator(listCalls)
+		expect(listValidator(['a'], {})).toBe('List review')
+		expect(listCalls).toStrictEqual([['a']])
+
+		expect(createAccessorMeta().icon).toBe('mail')
+		expect(failSerialization()).toBe('Never serialize me')
+
+		const failureSchema = createFailureSchema(boom)
+		expect(() => failureSchema.fields[0]?.meta).toThrow(boom)
+
+		expect(
+			collectStrings({ label: 'Sign up', fields: [{ control: 'text', name: 'email' }] }),
+		).toEqual(expect.arrayContaining(['Sign up', 'email']))
+	})
+
+	it('validates domain rule helpers for address, password, business, and address lists', () => {
+		expect(validateAddress(undefined, { subscribe: true })).toBe('Tell us where to write')
+		expect(validateAddress('123 Main', { subscribe: true })).toBe(true)
+		expect(validateAddress(undefined, { subscribe: false })).toBe(true)
+
+		expect(matchPassword('secret', { password: 'secret' })).toBe(true)
+		expect(matchPassword('wrong', { password: 'secret' })).toBe('Both passwords must match')
+
+		expect(validateBusiness(undefined, { account: 'business' })).toBe('A VAT number is required')
+		expect(validateBusiness('VAT123', { account: 'business' })).toBe(true)
+		expect(validateBusiness(undefined, { account: 'personal' })).toBe(true)
+
+		expect(validateAddresses('ada@example.com, grace@example.com')).toBe(true)
+		expect(validateAddresses('ada@example.com, invalid')).toBe('Every address must be valid')
+		expect(validateAddresses(42)).toBe(true)
+	})
+
+	it('records form refusals and abandonment outcomes across lifecycle states', async () => {
+		const editing = new Form({ fields: [{ control: 'text', name: 'nickname' }] })
+		expect(refusalsOf(editing)).toStrictEqual([
+			'none',
+			'none',
+			'none',
+			'none',
+			'none',
+			'none',
+			'none',
+		])
+		expect(editing.submit().success).toBe(true)
+		expect(await receiveAbandonment(editing)).toBeUndefined()
+
+		const abandoned = new Form({ fields: [{ control: 'text', name: 'nickname' }] })
+		abandoned.destroy()
+		expect(refusalsOf(abandoned)).toStrictEqual([
+			'ABANDONED',
+			'ABANDONED',
+			'ABANDONED',
+			'ABANDONED',
+			'ABANDONED',
+			'ABANDONED',
+			'ABANDONED',
+		])
+		const reason = await receiveAbandonment(abandoned)
+		expect(isFormError(reason) && reason.code === 'ABANDONED').toBe(true)
+	})
+})
+
+describe('core matrix and scenario fixtures', () => {
+	it('drives CoreScenarioHarness and reads CoreLifecycleState accurately', () => {
+		const harness = createCoreScenarioHarness()
+		try {
+			expect(harness).toBeInstanceOf(CoreScenarioHarness)
+			expect(readCoreLifecycleState(harness.form)).toBe('editing')
+			harness.prepareValid()
+			expect(harness.receipt).toBeDefined()
+			expect(readCoreLifecycleState(harness.form)).toBe('pending')
+			harness.arrange('abandoned')
+			expect(readCoreLifecycleState(harness.form)).toBe('abandoned')
+		} finally {
+			harness.destroy()
+		}
+	})
+
+	it('drives single and collective core matrix cases and builds state scenarios', () => {
+		const observed = driveCoreMatrixCase({
+			surface: 'core',
+			from: 'editing',
+			event: 'prepare',
+			valid: 'yes',
+			receipt: 'absent',
+		})
+		expect(observed.observed).toStrictEqual({ to: 'pending', outcome: 'prepared' })
+		expect(collectCoreMatrixCases().length).toBeGreaterThan(0)
+		expect(buildCoreStateScenarios().length).toBeGreaterThan(0)
 	})
 })

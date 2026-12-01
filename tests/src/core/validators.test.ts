@@ -116,7 +116,7 @@ describe('structural guards', () => {
 		expect(matchesField({ control: 'text', name: 'answer' }, value)).toBe(false)
 	})
 
-	it('strictly refuses every hostile corpus member without throwing', () => {
+	it('refuses every hostile corpus member without throwing', () => {
 		for (const [index, value] of createHostileValues().entries()) {
 			const fieldAccepted = attempt(() => isFormField(value))
 			expect(fieldAccepted.success, `field guard hostile value ${index}`).toBe(true)

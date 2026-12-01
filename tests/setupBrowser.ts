@@ -1,7 +1,17 @@
 import type { FormBindingInterface } from '@src/browser'
-import type { FieldValue, FormField, FormInterface, FormSchema, FormValues } from '@src/core'
-import { createFormBinding, isFormControl } from '@src/browser'
+import type {
+	FieldValue,
+	FormField,
+	FormInterface,
+	FormSchema,
+	FormSubmission,
+	FormValues,
+} from '@src/core'
+import type { MatrixCase, MatrixSubject, RecorderInterface, StateScenario } from '@orkestrel/test'
+import type { BindingLifecycleEvent, BindingLifecycleState } from './setup.js'
+import { createFormBinding, isFormBindingError, isFormControl } from '@src/browser'
 import { createForm } from '@src/core'
+import { createRecorder, requireValue, waitForDelay } from '@orkestrel/test'
 
 export interface NativeFormFixture {
 	readonly host: HTMLDivElement
@@ -189,4 +199,452 @@ export function editNativeAnswer(host: ParentNode, name: string, value: string |
 	if (typeof value === 'boolean' && control instanceof HTMLInputElement) control.checked = value
 	else control.value = String(value)
 	control.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+const BROWSER_SCENARIO_SCHEMA: FormSchema = Object.freeze({
+	fields: Object.freeze([
+		Object.freeze({
+			control: 'text',
+			name: 'email',
+			rule: Object.freeze({ required: true, email: true }),
+		}),
+		Object.freeze({
+			control: 'text',
+			name: 'note',
+		}),
+	]),
+})
+
+const BROWSER_SCENARIO_MARKUP =
+	'<form><input name="email"><input name="note"><button type="button" data-action>Action</button><button type="submit">Save</button><button type="reset">Reset</button></form>'
+
+/** Owns one real browser `FormBinding` fixture for matrix and statechart proofs. */
+export class BrowserScenarioHarness {
+	readonly #fixture: NativeFormFixture
+	readonly #binding: FormBindingInterface
+	readonly #email: HTMLInputElement
+	readonly #note: HTMLInputElement
+	readonly #action: HTMLButtonElement
+	readonly #renders: RecorderInterface<readonly []>
+	readonly #errors: RecorderInterface<readonly [unknown]>
+	readonly #submissions: RecorderInterface<readonly [FormSubmission, HTMLElement | undefined]>
+	readonly #clears: RecorderInterface<readonly []>
+	readonly #defer: boolean
+	#state: BindingLifecycleState = 'bound'
+
+	constructor(options?: { readonly defer?: boolean }) {
+		this.#defer = options?.defer ?? false
+		this.#fixture = createNativeFormFixture(BROWSER_SCENARIO_SCHEMA, BROWSER_SCENARIO_MARKUP)
+		this.#fixture.binding.destroy()
+		this.#renders = createRecorder<readonly []>()
+		this.#errors = createRecorder<readonly [unknown]>()
+		this.#submissions = createRecorder<readonly [FormSubmission, HTMLElement | undefined]>()
+		this.#clears = createRecorder<readonly []>()
+		this.#binding = createFormBinding(this.#fixture.element, this.#fixture.document, {
+			defer: this.#defer,
+			on: {
+				render: this.#renders.handler,
+				error: this.#errors.handler,
+				submit: this.#submissions.handler,
+			},
+		})
+		this.#fixture.document.emitter.on('clear', this.#clears.handler)
+		// Prevent native page navigation when driving submit after FormBinding.destroy() removes its listener.
+		this.#fixture.host.addEventListener('submit', (event) => event.preventDefault())
+		this.#email = readNativeInput(this.#fixture.host, 'email')
+		this.#note = readNativeInput(this.#fixture.host, 'note')
+		this.#action = requireValue(this.#fixture.element.querySelector('button[data-action]'))
+	}
+
+	get binding(): FormBindingInterface {
+		return this.#binding
+	}
+
+	get document(): FormInterface {
+		return this.#fixture.document
+	}
+
+	get state(): BindingLifecycleState {
+		return this.#state
+	}
+
+	async arrange(state: BindingLifecycleState, valid: boolean): Promise<void> {
+		if (valid) editNativeAnswer(this.#fixture.host, 'email', 'ada@example.com')
+		if (state === 'bound') {
+			this.#state = 'bound'
+			return
+		}
+		if (state === 'pressing') {
+			this.#email.focus()
+			this.#action.dispatchEvent(
+				new PointerEvent('pointerdown', {
+					bubbles: true,
+					isPrimary: true,
+					button: 0,
+					pointerId: 1,
+				}),
+			)
+			this.#action.focus()
+			this.#state = 'pressing'
+			return
+		}
+		if (state === 'deferred') {
+			this.#email.focus()
+			this.#action.dispatchEvent(
+				new PointerEvent('pointerdown', {
+					bubbles: true,
+					isPrimary: true,
+					button: 0,
+					pointerId: 1,
+				}),
+			)
+			this.#action.focus()
+			this.#action.addEventListener('click', (event) => event.preventDefault(), { once: true })
+			this.#action.dispatchEvent(
+				new PointerEvent('pointerup', { bubbles: true, isPrimary: true, button: 0, pointerId: 1 }),
+			)
+			this.#action.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+			// Yield one macrotask so FormBinding's zero-millisecond press-settlement timer runs.
+			await waitForDelay()
+			this.#state = 'deferred'
+			return
+		}
+		if (state === 'busy') {
+			editNativeAnswer(this.#fixture.host, 'email', 'ada@example.com')
+			this.#fixture.document.disable('note')
+			this.#fixture.element.requestSubmit()
+			this.#fixture.document.enable('note')
+			if (!valid) editNativeAnswer(this.#fixture.host, 'email', '')
+			this.#state = 'busy'
+			return
+		}
+		this.#binding.destroy()
+		this.#state = 'destroyed'
+	}
+
+	async act(event: BindingLifecycleEvent): Promise<string> {
+		const starting = this.#state
+		this.#renders.clear()
+		this.#errors.clear()
+		this.#submissions.clear()
+		this.#clears.clear()
+
+		switch (event) {
+			case 'input': {
+				const next =
+					this.#email.value === 'grace@example.com' ? 'ada@example.com' : 'grace@example.com'
+				editNativeAnswer(this.#fixture.host, 'email', next)
+				return starting === 'destroyed' ? 'ignored' : 'applied'
+			}
+			case 'blur': {
+				const emailBefore = this.#fixture.document.touched.has('email')
+				this.#note.dispatchEvent(
+					new FocusEvent('focusout', { bubbles: true, relatedTarget: this.#action }),
+				)
+				if (starting === 'destroyed') return 'ignored'
+				if (starting === 'pressing') return 'deferred'
+				if (
+					starting === 'deferred' &&
+					!emailBefore &&
+					this.#fixture.document.touched.has('email')
+				) {
+					this.#state = 'bound'
+				}
+				return 'applied'
+			}
+			case 'pointerdown': {
+				this.#action.dispatchEvent(
+					new PointerEvent('pointerdown', {
+						bubbles: true,
+						isPrimary: true,
+						button: 0,
+						pointerId: 2,
+					}),
+				)
+				this.#note.dispatchEvent(
+					new FocusEvent('focusout', { bubbles: true, relatedTarget: this.#action }),
+				)
+				if (starting === 'destroyed') return 'ignored'
+				const held = !this.#fixture.document.touched.has('note')
+				if (!held) return 'ignored'
+				if (starting !== 'busy') this.#state = 'pressing'
+				return 'held'
+			}
+			case 'release-commit': {
+				const emailBefore = this.#fixture.document.touched.has('email')
+				this.#action.dispatchEvent(
+					new PointerEvent('pointerup', {
+						bubbles: true,
+						isPrimary: true,
+						button: 0,
+						pointerId: 1,
+					}),
+				)
+				this.#action.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+				// Yield one macrotask so FormBinding's zero-millisecond press-settlement timer runs.
+				await waitForDelay()
+				if (
+					(starting === 'pressing' || starting === 'deferred') &&
+					!emailBefore &&
+					this.#fixture.document.touched.has('email')
+				) {
+					this.#state = 'bound'
+					return 'applied'
+				}
+				return 'ignored'
+			}
+			case 'release-prevented': {
+				const emailBefore = this.#fixture.document.touched.has('email')
+				this.#action.addEventListener('click', (clickEvent) => clickEvent.preventDefault(), {
+					once: true,
+				})
+				this.#action.dispatchEvent(
+					new PointerEvent('pointerup', {
+						bubbles: true,
+						isPrimary: true,
+						button: 0,
+						pointerId: 1,
+					}),
+				)
+				this.#action.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+				// Yield one macrotask so FormBinding's zero-millisecond press-settlement timer runs.
+				await waitForDelay()
+				if ((starting === 'pressing' || starting === 'deferred') && !emailBefore) {
+					this.#state = 'deferred'
+					return 'deferred'
+				}
+				return 'ignored'
+			}
+			case 'focusin': {
+				const emailBefore = this.#fixture.document.touched.has('email')
+				this.#note.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+				if (
+					starting === 'deferred' &&
+					!emailBefore &&
+					this.#fixture.document.touched.has('email')
+				) {
+					this.#state = 'bound'
+					return 'applied'
+				}
+				return 'ignored'
+			}
+			case 'submit': {
+				this.#fixture.element.requestSubmit()
+				if (starting === 'destroyed') return 'ignored'
+				if (starting === 'busy') {
+					const [first] = this.#errors.calls
+					return isFormBindingError(first?.[0]) && first[0].code === 'PENDING'
+						? 'refused'
+						: 'ignored'
+				}
+				if (this.#submissions.count === 1 && this.#fixture.document.pending !== undefined) {
+					this.#state = 'busy'
+					return 'submitted'
+				}
+				return 'rejected'
+			}
+			case 'reset': {
+				this.#fixture.element.reset()
+				if (starting === 'destroyed' || this.#clears.count === 0) return 'ignored'
+				this.#state = 'bound'
+				return 'reset'
+			}
+			case 'refresh': {
+				this.#note.value = 'stale-dom'
+				this.#binding.refresh()
+				return starting === 'destroyed' || this.#renders.count === 0 ? 'ignored' : 'projected'
+			}
+			case 'destroy': {
+				if (starting === 'destroyed') {
+					this.#binding.destroy()
+					return 'ignored'
+				}
+				this.#binding.destroy()
+				this.#state = 'destroyed'
+				return 'released'
+			}
+		}
+	}
+
+	destroy(): void {
+		this.#binding.destroy()
+		this.#fixture.destroy()
+	}
+}
+
+/** Creates a fresh {@link BrowserScenarioHarness}. */
+export function createBrowserScenarioHarness(options?: {
+	readonly defer?: boolean
+}): BrowserScenarioHarness {
+	return new BrowserScenarioHarness(options)
+}
+
+/** Drives one real `FormBinding` subject in the browser and returns its observed `MatrixCase`. */
+export async function driveBrowserMatrixCase(subject: MatrixSubject): Promise<MatrixCase> {
+	const from = readBindingState(String(subject.from))
+	const event = readBindingEvent(String(subject.event))
+	const valid = subject.valid === 'yes'
+	const defer = subject.defer === 'yes'
+	const harness = createBrowserScenarioHarness({ defer })
+	try {
+		await harness.arrange(from, valid)
+		const outcome = await harness.act(event)
+		return {
+			label: `${from}/${event}/valid=${String(subject.valid)}/defer=${String(subject.defer)}`,
+			subject,
+			observed: { to: harness.state, outcome },
+		}
+	} finally {
+		harness.destroy()
+	}
+}
+
+/** Drives a population of `FormBinding` subjects sequentially in the browser. */
+export async function collectBrowserMatrixCases(
+	subjects: readonly MatrixSubject[],
+): Promise<readonly MatrixCase[]> {
+	const cases: MatrixCase[] = []
+	for (const subject of subjects) {
+		cases.push(await driveBrowserMatrixCase(subject))
+	}
+	return cases
+}
+
+/** Builds typed `StateScenario` transitions covering `FormBinding` synchronization paths. */
+export function buildBrowserStateScenarios(): ReadonlyArray<
+	StateScenario<BindingLifecycleState, BindingLifecycleEvent, BrowserScenarioHarness>
+> {
+	return [
+		{
+			transition: {
+				name: 'bound enters pressing on primary pointerdown when defer is enabled',
+				from: 'bound',
+				event: 'pointerdown',
+				to: 'pressing',
+			},
+			arrange: (harness) => harness.arrange('bound', false),
+			act: async (harness) => {
+				await harness.act('pointerdown')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to) throw new Error('Expected binding to enter pressing')
+			},
+		},
+		{
+			transition: {
+				name: 'pressing enters deferred when blur occurs and click is prevented',
+				from: 'pressing',
+				event: 'release-prevented',
+				to: 'deferred',
+			},
+			arrange: (harness) => harness.arrange('pressing', false),
+			act: async (harness) => {
+				await harness.act('release-prevented')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to || harness.document.touched.has('email')) {
+					throw new Error('Expected binding to hold deferred touch')
+				}
+			},
+		},
+		{
+			transition: {
+				name: 'deferred flushes touch and returns to bound on focusin',
+				from: 'deferred',
+				event: 'focusin',
+				to: 'bound',
+			},
+			arrange: (harness) => harness.arrange('deferred', false),
+			act: async (harness) => {
+				await harness.act('focusin')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to || !harness.document.touched.has('email')) {
+					throw new Error('Expected focusin to flush deferred touch and return to bound')
+				}
+			},
+		},
+		{
+			transition: {
+				name: 'bound enters busy on valid submit',
+				from: 'bound',
+				event: 'submit',
+				to: 'busy',
+			},
+			arrange: (harness) => harness.arrange('bound', true),
+			act: async (harness) => {
+				await harness.act('submit')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to || harness.document.pending === undefined) {
+					throw new Error('Expected valid submit to enter busy')
+				}
+			},
+		},
+		{
+			transition: {
+				name: 'busy returns to bound on reset',
+				from: 'busy',
+				event: 'reset',
+				to: 'bound',
+			},
+			arrange: (harness) => harness.arrange('busy', true),
+			act: async (harness) => {
+				await harness.act('reset')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to || harness.document.pending !== undefined) {
+					throw new Error('Expected reset to clear pending submission and return to bound')
+				}
+			},
+		},
+		{
+			transition: {
+				name: 'bound releases resources into terminal destroyed',
+				from: 'bound',
+				event: 'destroy',
+				to: 'destroyed',
+			},
+			arrange: (harness) => harness.arrange('bound', false),
+			act: async (harness) => {
+				await harness.act('destroy')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to || !harness.binding.destroyed) {
+					throw new Error('Expected destroy to enter terminal destroyed state')
+				}
+			},
+		},
+	]
+}
+
+function readBindingState(name: string): BindingLifecycleState {
+	switch (name) {
+		case 'bound':
+		case 'pressing':
+		case 'deferred':
+		case 'busy':
+		case 'destroyed':
+			return name
+		default:
+			throw new Error(`Unknown binding state: ${name}`)
+	}
+}
+
+function readBindingEvent(name: string): BindingLifecycleEvent {
+	switch (name) {
+		case 'input':
+		case 'blur':
+		case 'pointerdown':
+		case 'release-commit':
+		case 'release-prevented':
+		case 'focusin':
+		case 'submit':
+		case 'reset':
+		case 'refresh':
+		case 'destroy':
+			return name
+		default:
+			throw new Error(`Unknown binding event: ${name}`)
+	}
 }

@@ -126,18 +126,22 @@ await new GuideCommand({
 	})
 
 	it('imports only real exports in every root README ```ts fence', () => {
-		const fences = readme.fences().filter((fence) => fence.language === EXAMPLE_LANGUAGE)
-		for (const fence of fences) {
-			for (const { specifier, names } of extractFenceImports(fence.code)) {
+		const imports = readme
+			.fences()
+			.filter((fence) => fence.language === EXAMPLE_LANGUAGE)
+			.flatMap((fence) => extractFenceImports(fence.code))
+			.flatMap(({ names, specifier }) => {
 				const imported = sources.source(specifier)
-				if (imported === undefined) continue
-				const surface = imported.surface().map((symbol) => symbol.name)
-				expect(findMissing(names, surface)).toEqual([])
-			}
+				return imported === undefined
+					? []
+					: [{ names, surface: imported.surface().map((symbol) => symbol.name) }]
+			})
+		for (const { names, surface } of imports) {
+			expect(findMissing(names, surface)).toEqual([])
 		}
 	})
 
-	it('manifest lists at least one guide', () => {
+	it('lists at least one guide in the manifest', () => {
 		expect(report.input).toEqual([])
 		expect(rows.length).toBeGreaterThan(0)
 		expect(rows.map((row) => row.entry.spec)).toContain(GUIDE_SPEC)
@@ -156,8 +160,9 @@ await new GuideCommand({
 		expect(report.pitch).toEqual([])
 	})
 
-	for (const { entry, guide, source } of rows) {
-		describe(`${entry.concept}`, () => {
+	describe.for(rows.map((row) => [row.entry.concept, row] as const))(
+		'%s',
+		([, { entry, guide, source }]) => {
 			it('uses only listed fence languages', () => {
 				expect(report.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
 			})
@@ -228,8 +233,8 @@ await new GuideCommand({
 			it('links only to test files that exist', () => {
 				expect(report.tests.filter((finding) => finding.spec === entry.spec)).toEqual([])
 			})
-		})
-	}
+		},
+	)
 
 	// Each following block transcribes one flagship fence of `guides/form.md` and asserts the
 	// values that fence's comments claim. A fence documenting a value the code contradicts
@@ -716,7 +721,8 @@ await new GuideCommand({
 			form.fill('email', 'ada@example.com')
 
 			const refused = form.values.email === 'ada@example.com'
-			if (refused) form.invalidate('email', 'That address is already registered')
+			expect(refused).toBe(true)
+			form.invalidate('email', 'That address is already registered')
 			expect(form.valid).toBe(false)
 			expect(form.status).toBe('editing')
 
