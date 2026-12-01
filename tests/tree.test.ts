@@ -1,8 +1,13 @@
 import { FORM_STATUSES } from '@src/core'
 import {
+	appendMatrixConflict,
 	createTeardown,
+	dropMatrixRow,
 	executeScenarios,
 	filterMatrixDistinct,
+	filterMatrixRows,
+	replaceMatrixOutcome,
+	replaceMatrixWhy,
 	scanMatrix,
 	scanMatrixCases,
 	scanMatrixIdle,
@@ -24,21 +29,19 @@ import {
 } from './setup.js'
 import {
 	BINDING_TRANSITION_OPTIONS,
-	conflictFormMatrixRow,
 	CORE_TRANSITION_OPTIONS,
-	createSinkFormMatrix,
-	createSpokenFaultFormMatrix,
-	createUnreachableFormMatrix,
-	dropFormMatrixRow,
-	filterFormMatrixSurface,
 	FORM_MATRIX_SPOKEN,
 	readFormMatrix,
 } from './setupServer.js'
 
 describe('form decision matrix', () => {
 	const matrix = readFormMatrix()
-	const coreMatrix = filterFormMatrixSurface(matrix, 'core')
-	const browserMatrix = filterFormMatrixSurface(matrix, 'browser')
+	const coreMatrix = filterMatrixRows(matrix, (row) =>
+		row.checks.some((check) => check.field === 'surface' && check.value === 'core'),
+	)
+	const browserMatrix = filterMatrixRows(matrix, (row) =>
+		row.checks.some((check) => check.field === 'surface' && check.value === 'browser'),
+	)
 	const coreCases = collectCoreMatrixCases()
 	const allSubjects = [...coreCases.map((entry) => entry.subject), ...BROWSER_MATRIX_SUBJECTS]
 
@@ -96,12 +99,14 @@ describe('form decision matrix', () => {
 
 describe('planted negative controls', () => {
 	const matrix = readFormMatrix()
-	const coreMatrix = filterFormMatrixSurface(matrix, 'core')
+	const coreMatrix = filterMatrixRows(matrix, (row) =>
+		row.checks.some((check) => check.field === 'surface' && check.value === 'core'),
+	)
 	const coreCases = collectCoreMatrixCases()
 	const allSubjects = [...coreCases.map((entry) => entry.subject), ...BROWSER_MATRIX_SUBJECTS]
 
 	it('catches a dropped transition row as a missing state-event cell', () => {
-		const dropped = dropFormMatrixRow(coreMatrix, 'form-4')
+		const dropped = dropMatrixRow(coreMatrix, 'form-4')
 		const findings = scanMatrixTransitions(dropped, CORE_TRANSITION_OPTIONS)
 
 		expect(findings.some((finding) => finding.detail.includes('missing transition cell'))).toBe(
@@ -110,21 +115,20 @@ describe('planted negative controls', () => {
 	})
 
 	it('catches an overlapping conflicting outcome row through scanMatrix', () => {
-		const conflicted = conflictFormMatrixRow(matrix, 'form-1', 'outcome', 'refused')
+		const conflicted = appendMatrixConflict(matrix, 'form-1', 'outcome', 'refused', 'form-9999')
 		const findings = scanMatrix(conflicted)
 
 		expect(findings.some((finding) => finding.rule === 'conflict')).toBe(true)
 	})
 
 	it('catches a non-terminal sink and an unreachable state through scanMatrixTransitions', () => {
-		const sinkFindings = scanMatrixTransitions(
-			createSinkFormMatrix(coreMatrix),
-			CORE_TRANSITION_OPTIONS,
+		const sinkMatrix = ['form-15', 'form-17', 'form-19', 'form-20'].reduce(
+			(acc, id) => replaceMatrixOutcome(acc, id, 'to', 'pending'),
+			coreMatrix,
 		)
-		const unreachableFindings = scanMatrixTransitions(
-			createUnreachableFormMatrix(coreMatrix),
-			CORE_TRANSITION_OPTIONS,
-		)
+		const unreachableMatrix = replaceMatrixOutcome(coreMatrix, 'form-4', 'to', 'editing')
+		const sinkFindings = scanMatrixTransitions(sinkMatrix, CORE_TRANSITION_OPTIONS)
+		const unreachableFindings = scanMatrixTransitions(unreachableMatrix, CORE_TRANSITION_OPTIONS)
 
 		expect(sinkFindings.some((finding) => finding.detail.includes('no outgoing exit'))).toBe(true)
 		expect(
@@ -168,7 +172,7 @@ describe('planted negative controls', () => {
 	})
 
 	it('catches ungrounded prose concepts through scanMatrixSpoken', () => {
-		const faulted = createSpokenFaultFormMatrix(matrix)
+		const faulted = replaceMatrixWhy(matrix, 'form-1', 'Checks receipt without guarding receipt.')
 		const findings = scanMatrixSpoken(faulted, FORM_MATRIX_SPOKEN)
 
 		expect(findings.some((finding) => finding.id === 'form-1')).toBe(true)
