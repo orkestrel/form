@@ -903,15 +903,13 @@ export class FormBinding implements FormBindingInterface {
 	#onPress(event: PointerEvent): void {
 		if (!event.isPrimary || event.button !== 0 || !(event.target instanceof Element)) return
 		const button = event.target.closest('button,input')
-		if (
-			!(
-				(button instanceof HTMLButtonElement ||
-					(button instanceof HTMLInputElement &&
-						['button', 'submit', 'reset', 'image'].includes(button.type))) &&
-				button.form === this.#element &&
-				!button.matches(':disabled')
-			)
-		)
+		if (!(
+			(button instanceof HTMLButtonElement ||
+				(button instanceof HTMLInputElement &&
+					['button', 'submit', 'reset', 'image'].includes(button.type))) &&
+			button.form === this.#element &&
+			!button.matches(':disabled')
+		))
 			return
 		// Touch a previous press still holds joins this press, whose own click decides it.
 		if (this.#release !== undefined) clearTimeout(this.#release)
