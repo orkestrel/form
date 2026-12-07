@@ -1100,7 +1100,10 @@ describe('native binding', () => {
 	})
 
 	it('withholds dispatching a receipt consumed during the core prepare notification', () => {
-		const fixture = createNativeFormFixture({ fields: [] }, '<form></form>')
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'name', control: 'text' }] },
+			'<form><input name="name"></form>',
+		)
 		const submissions = createRecorder<readonly [FormSubmission, HTMLElement | undefined]>()
 		fixture.binding.emitter.on('submit', submissions.handler)
 		fixture.document.emitter.once('prepare', (receipt) => fixture.document.abort(receipt))

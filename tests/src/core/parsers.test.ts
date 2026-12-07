@@ -212,7 +212,8 @@ describe('parseForm', () => {
 			],
 		})
 		expect(Object.getPrototypeOf(parsed)).toBeNull()
-		expect(parseForm({ fields: [], extra: true })).toBeUndefined()
+		expect(parseForm({ fields: [] })).toBeUndefined()
+		expect(parseForm({ fields: [{ control: 'text', name: 'name' }], extra: true })).toBeUndefined()
 		expect(
 			parseForm({ fields: [{ control: 'date', name: 'date', default: 'not-a-date' }] }),
 		).toBeUndefined()

@@ -33,6 +33,8 @@ describe('structural guards', () => {
 		expect(isFieldChoice({ value: 'one', label: 'One', disabled: false })).toBe(true)
 		expect(isFieldRule({ required: true, minimum: 1, custom: () => true })).toBe(true)
 		expect(isFormGroup({ name: 'account', label: 'Account' })).toBe(true)
+		expect(isFormSchema({ fields: [{ control: 'text', name: 'name' }] })).toBe(true)
+		expect(isFormSchema({ fields: [] })).toBe(false)
 		expect(isFormValues({ name: 'Ada', active: true, choices: ['one'] })).toBe(true)
 		expect(isFieldError({ field: 'name', message: 'Required', rule: 'required' })).toBe(true)
 	})
@@ -99,7 +101,7 @@ describe('structural guards', () => {
 		expect(isFormField({ control: 'password', name: 'secret', default: 'written' })).toBe(false)
 		expect(isFormGroup({ name: 'account', label: 'Account', extra: true })).toBe(false)
 		expect(isFormGroup({ name: 'account', label: 'Account', meta: {} })).toBe(false)
-		expect(isFormSchema({ fields: [], extra: true })).toBe(false)
+		expect(isFormSchema({ fields: [{ control: 'text', name: 'name' }], extra: true })).toBe(false)
 		expect(isFieldError({ field: 'name', message: 'Required', extra: true })).toBe(false)
 	})
 
@@ -134,7 +136,9 @@ describe('structural guards', () => {
 	})
 
 	it('accepts a valid null-prototype schema', () => {
-		const schema = Object.assign(Object.create(null), { fields: [] })
+		const schema = Object.assign(Object.create(null), {
+			fields: [{ control: 'text', name: 'name' }],
+		})
 
 		expect(isFormSchema(schema)).toBe(true)
 	})
@@ -157,7 +161,7 @@ describe('structural guards', () => {
 describe('guard and parser soundness', () => {
 	it('parses generated valid schemas into values that re-guard', () => {
 		const schemas: readonly FormSchema[] = [
-			{ fields: [] },
+			{ fields: [{ control: 'text', name: 'name' }] },
 			{
 				name: 'profile',
 				groups: [{ name: 'identity', label: 'Identity' }],

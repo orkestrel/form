@@ -30,9 +30,9 @@ describe('native form fixtures', () => {
 	})
 
 	it('refuses missing forms and cleans failed construction', () => {
-		expect(() => createNativeFormFixture({ fields: [] }, '<span></span>')).toThrow(
-			'requires a form',
-		)
+		expect(() =>
+			createNativeFormFixture({ fields: [{ name: 'name', control: 'text' }] }, '<span></span>'),
+		).toThrow('requires a form')
 		expect(() =>
 			createNativeFormFixture(
 				{ fields: [{ name: 'name', control: 'text' }] },

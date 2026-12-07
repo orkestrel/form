@@ -61,6 +61,14 @@ describe('Form construction', () => {
 		expect(isFormError(thrown) ? thrown.context?.problems : undefined).toStrictEqual([
 			'The schema is not a form schema',
 		])
+
+		const emptyOutcome = attempt(() => new Form({ fields: [] }))
+		const emptyThrown = emptyOutcome.success ? undefined : emptyOutcome.error
+
+		expect(isFormError(emptyThrown) ? emptyThrown.code : undefined).toBe('SCHEMA')
+		expect(isFormError(emptyThrown) ? emptyThrown.context?.problems : undefined).toStrictEqual([
+			'The schema is not a form schema',
+		])
 	})
 
 	it('audits the copy it stores, not the object the caller can answer twice', () => {
@@ -1542,7 +1550,7 @@ describe('Form destroy', () => {
 		expect(form.status).toBe('abandoned')
 		await expect(form.answer).rejects.toMatchObject({ code: 'ABANDONED' })
 
-		const submitted = new Form({ fields: [] })
+		const submitted = new Form({ fields: [{ control: 'text', name: 'name' }] })
 		submitted.emitter.destroy()
 		expect(submitted.submit()).toStrictEqual({ success: true, value: {} })
 		expect(submitted.status).toBe('settled')

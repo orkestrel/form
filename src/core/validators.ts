@@ -17,11 +17,13 @@ import {
 	isBoundedJSONRecord,
 	isFiniteNumber,
 	isFunction,
+	isNonEmptyArray,
 	isRecord,
 	isString,
 	keyOf,
 	recordOf,
 	unionOf,
+	whereOf,
 } from '@orkestrel/contract'
 import { FIELD_CONTROLS, FIELD_KEYS, FORM_STATUSES, RULE_MESSAGES } from './constants.js'
 
@@ -251,14 +253,14 @@ export function isFormGroup(input: unknown): input is FormGroup {
 }
 
 /**
- * Determines whether an unknown value is one exact structural form schema.
+ * Determines whether an unknown value is one exact structural form schema with at least one field.
  *
  * @remarks
- * Structure alone is read. Domain soundness — a duplicate name, a bound no answer satisfies, a
- * breached budget — is {@link auditSchema}'s question.
+ * Structure alone is read, except that `fields` must be non-empty. Domain soundness — a duplicate
+ * name, a bound no answer satisfies, a breached budget — is {@link auditSchema}'s question.
  *
  * @param input - The value to inspect.
- * @returns True if the value is a structurally valid form schema; false otherwise.
+ * @returns True if the value is a structurally valid non-empty form schema; false otherwise.
  */
 export function isFormSchema(input: unknown): input is FormSchema {
 	const keys = attempt(
@@ -272,7 +274,7 @@ export function isFormSchema(input: unknown): input is FormSchema {
 			label: isString,
 			help: isString,
 			groups: arrayOf(isFormGroup),
-			fields: arrayOf(isFormField),
+			fields: whereOf(arrayOf(isFormField), isNonEmptyArray),
 		},
 		['name', 'label', 'help', 'groups'],
 	)(input)
