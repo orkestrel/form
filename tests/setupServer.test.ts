@@ -4,7 +4,10 @@ import {
 	CORE_TRANSITION_OPTIONS,
 	FORM_MATRICES_DIRECTORY,
 	FORM_MATRIX_SPOKEN,
+	PACKAGE_ROOT,
 	readFormMatrix,
+	TLA_CASES,
+	TLA_DIRECTORY,
 	WORKSPACE_ROOT,
 } from './setupServer.js'
 
@@ -19,5 +22,15 @@ describe('server matrix helpers', () => {
 		expect(CORE_TRANSITION_OPTIONS.initial).toStrictEqual(['editing'])
 		expect(BINDING_TRANSITION_OPTIONS.initial).toStrictEqual(['bound'])
 		expect(FORM_MATRIX_SPOKEN.length).toBeGreaterThan(0)
+	})
+
+	it('freezes TLA_CASES with one control per invariant', () => {
+		expect(Object.isFrozen(TLA_CASES)).toBe(true)
+		expect(PACKAGE_ROOT.length).toBeGreaterThan(0)
+		expect(TLA_DIRECTORY.endsWith('tla')).toBe(true)
+		expect(TLA_CASES.map((entry) => entry.name)).toStrictEqual(['formBindingPress'])
+		for (const entry of TLA_CASES) {
+			expect(entry.controls.map((control) => control.target)).toStrictEqual([...entry.invariants])
+		}
 	})
 })

@@ -1,4 +1,4 @@
-import type { Matrix, MatrixTransitionOptions } from '@orkestrel/test'
+import type { Matrix, MatrixTransitionOptions, TLACase } from '@orkestrel/test'
 import { resolveRoot } from '@orkestrel/test'
 import { readMatrix } from '@orkestrel/test/server'
 import { fileURLToPath } from 'node:url'
@@ -13,6 +13,12 @@ import {
 
 /** Holds the workspace root URL anchored from `tests/setupServer.ts`. */
 export const WORKSPACE_ROOT: URL = resolveRoot(import.meta)
+
+/** Holds the package root directory path anchored from `tests/setupServer.ts`. */
+export const PACKAGE_ROOT: string = fileURLToPath(WORKSPACE_ROOT)
+
+/** Holds the path to the TLA-ts fixtures directory. */
+export const TLA_DIRECTORY: string = fileURLToPath(new URL('tests/fixtures/tla', WORKSPACE_ROOT))
 
 /** Holds the path to the Markdown decision matrices directory. */
 export const FORM_MATRICES_DIRECTORY: string = fileURLToPath(
@@ -56,3 +62,41 @@ export const FORM_MATRIX_SPOKEN: ReadonlyArray<readonly [RegExp, readonly string
 export function readFormMatrix(): Matrix {
 	return readMatrix(FORM_MATRICES_DIRECTORY, 'form')
 }
+
+/** Declares the bounded TLA-ts concurrency models verified by `tests/tree.test.ts`. */
+export const TLA_CASES: readonly TLACase[] = Object.freeze([
+	{
+		name: 'formBindingPress',
+		subjects: ['src/browser/FormBinding.ts'],
+		deadlock: false,
+		invariants: [
+			'noTouchAfterDestroy',
+			'noTimerLeakAfterDestroy',
+			'noMicrotaskDrainAfterDestroy',
+			'deferredClearedAtDestroy',
+		],
+		states: 96,
+		controls: [
+			{
+				target: 'noTouchAfterDestroy',
+				from: '\tstate.flushingTouch = false\n\tif (state.destroyed) return\n\tstate.lastTouch',
+				to: '\tstate.flushingTouch = false\n\tstate.lastTouch',
+			},
+			{
+				target: 'noTimerLeakAfterDestroy',
+				from: '\tstate.destroyed = true\n\tstate.releaseTimer = false',
+				to: '\tstate.destroyed = true',
+			},
+			{
+				target: 'noMicrotaskDrainAfterDestroy',
+				from: '\tstate.microtaskQueued = false\n\tif (state.destroyed) return\n\tstate.lastDrain',
+				to: '\tstate.microtaskQueued = false\n\tstate.lastDrain',
+			},
+			{
+				target: 'deferredClearedAtDestroy',
+				from: '\tstate.pointerHeld = false\n\tstate.deferredTouch = false',
+				to: '\tstate.pointerHeld = false',
+			},
+		],
+	},
+])
