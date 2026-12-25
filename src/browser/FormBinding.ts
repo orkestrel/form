@@ -554,9 +554,15 @@ export class FormBinding implements FormBindingInterface {
 		}
 	}
 
+	// `crypto.randomUUID` exists on secure origins alone; `crypto.getRandomValues` exists on every origin.
+	#identify(prefix: string): string {
+		const bytes = crypto.getRandomValues(new Uint8Array(16))
+		return `${prefix}-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`
+	}
+
 	#createFeedback(name: string, group: readonly FormControl[]): HTMLElement {
 		const feedback = this.#element.ownerDocument.createElement('span')
-		feedback.id = `form-feedback-${crypto.randomUUID()}`
+		feedback.id = this.#identify('form-feedback')
 		feedback.dataset.formFeedback = name
 		const destination = this.#options?.feedback?.get(name)
 		if (destination !== undefined) destination.append(feedback)
@@ -760,7 +766,7 @@ export class FormBinding implements FormBindingInterface {
 			const label = this.#document.field(error.field)?.label ?? error.field
 			if (target === undefined) entry.textContent = `${label}: ${error.message}`
 			else {
-				if (target.id === '') this.#attribute(target, 'id', `form-control-${crypto.randomUUID()}`)
+				if (target.id === '') this.#attribute(target, 'id', this.#identify('form-control'))
 				const link = this.#element.ownerDocument.createElement('a')
 				link.href = `#${target.id}`
 				link.textContent = `${label}: ${error.message}`

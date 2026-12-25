@@ -296,6 +296,34 @@ describe('native binding', () => {
 		}
 	})
 
+	it('gives the feedback and the summary target their ids on an origin with no crypto.randomUUID', () => {
+		const descriptor = requireValue(Object.getOwnPropertyDescriptor(Crypto.prototype, 'randomUUID'))
+		Object.defineProperty(Crypto.prototype, 'randomUUID', { configurable: true, value: undefined })
+		try {
+			const fixture = createNativeFormFixture(
+				{ fields: [{ name: 'count', control: 'number', rule: { minimum: 5 } }] },
+				'<form><input name="count" type="number"><div data-summary></div></form>',
+			)
+			fixture.binding.destroy()
+			const input = readNativeInput(fixture.host, 'count')
+			const summary = requireValue(fixture.element.querySelector('div'))
+			const binding = createFormBinding(fixture.element, fixture.document, { summary })
+			try {
+				editNativeAnswer(fixture.host, 'count', '2')
+				fixture.document.touch('count')
+				const feedback = requireValue(fixture.host.querySelector('[data-form-feedback]'))
+				expect(feedback.id).toMatch(/^form-feedback-[0-9a-f]{32}$/u)
+				expect(input.id).toMatch(/^form-control-[0-9a-f]{32}$/u)
+				expect(summary.querySelector('a')?.hash).toBe(`#${input.id}`)
+			} finally {
+				binding.destroy()
+				fixture.destroy()
+			}
+		} finally {
+			Object.defineProperty(Crypto.prototype, 'randomUUID', descriptor)
+		}
+	})
+
 	it('keeps mutation protection narrow across replacement controls and explicit refresh', async () => {
 		const fixture = createNativeFormFixture(
 			{ fields: [{ name: 'query', control: 'text', default: 'Saved' }] },
