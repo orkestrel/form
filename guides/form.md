@@ -223,7 +223,8 @@ owned value rather than the caller's.
 
 ### Native browser binding
 
-The browser entry publishes the controlled native form and its host readers.
+The browser entry publishes the controlled native form, its host readers, and the markup reader
+that projects a native `form` into a schema and answer set.
 
 | Name                   | Kind      | Signature                                                                                                                                                                                                                    | Summary                                                                                     |
 | ---------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
@@ -234,6 +235,7 @@ The browser entry publishes the controlled native form and its host readers.
 | `FormBindingInterface` | interface | `{ element, document, destroyed, emitter, read(), refresh(), destroy() }`                                                                                                                                                    | Declares a native form's borrowed document and synchronization lifecycle.                   |
 | `FormBindingAttribute` | interface | `{ original, value }`                                                                                                                                                                                                        | Records an attribute's authored value and the binding's last contribution.                  |
 | `FormBindingValidity`  | interface | `{ original, value }`                                                                                                                                                                                                        | Records the binding's custom-validity contribution beside the authored message.             |
+| `FormProjection`       | interface | `{ schema, values }`                                                                                                                                                                                                         | Holds the schema and the answers that a native form's markup declares.                      |
 | `FormBinding`          | class     | `new (element: HTMLFormElement, document: FormInterface, options?: FormBindingOptions) => FormBindingInterface`                                                                                                              | Implements a controlled native form over a borrowed document.                               |
 | `FormBindingError`     | class     | `new (code: FormBindingErrorCode, message: string, context?: Readonly<Record<string, unknown>>) => FormBindingError`                                                                                                         | Reports an incompatible control, overlapping submission, or native DOM failure.             |
 | `createFormBinding`    | function  | `(element: HTMLFormElement, document: FormInterface, options?: FormBindingOptions) => FormBindingInterface`                                                                                                                  | Creates a native form binding exposed through its lifecycle interface.                      |
@@ -244,6 +246,13 @@ The browser entry publishes the controlled native form and its host readers.
 | `readNativeMessages`   | function  | `(control: FormControl, errors: readonly FieldError[]) => readonly string[]`                                                                                                                                                 | Reads native constraint messages not already reported by document rules.                    |
 | `readFormControls`     | function  | `(field: FormField, controls: readonly FormControl[]) => FieldValue \| undefined`                                                                                                                                            | Reads one compatible native population using the document's blank-to-absence semantics.     |
 | `resetFormControls`    | function  | `(controls: readonly Element[]) => void`                                                                                                                                                                                     | Returns native controls to the defaults their markup declares, as a native form reset does. |
+| `readLabelText`        | function  | `(element: Element) => string \| undefined`                                                                                                                                                                                  | Reads the person-visible label text of an element without nested answer controls.           |
+| `readControlLabel`     | function  | `(control: FormControl) => string \| undefined`                                                                                                                                                                              | Reads the person-visible label text of one native control.                                  |
+| `readFieldsetLabel`    | function  | `(controls: readonly FormControl[]) => string \| undefined`                                                                                                                                                                  | Reads the first legend of the nearest fieldset that contains every control in a group.      |
+| `collectFormControls`  | function  | `(element: HTMLFormElement) => ReadonlyMap<string, readonly FormControl[]>`                                                                                                                                                  | Collects named native answer controls from a form in `element.elements` order.              |
+| `readFormInput`        | function  | `(name: string, control: HTMLInputElement) => FormField`                                                                                                                                                                     | Reads one native input element into its schema field declaration.                           |
+| `readFormField`        | function  | `(name: string, controls: readonly FormControl[]) => FormField`                                                                                                                                                              | Reads one named native control population into its schema field declaration.                |
+| `readForm`             | function  | `(element: HTMLFormElement) => FormProjection`                                                                                                                                                                               | Reads a native form's markup and live answers into a sound schema and value projection.     |
 
 The standalone reader uses the same admission rules as the binding.
 
@@ -277,6 +286,38 @@ price.type = 'number'
 price.value = '1.50'
 matchesNativeNumber(price, 1.5) // true — the binding leaves '1.50' in place
 matchesNativeNumber(price, 1.25) // false — the binding writes '1.25'
+```
+
+The markup reader exposes both the whole-form projection (`readForm`) and its composed control
+readers for inspecting labels, fieldsets, populations, and individual fields.
+
+```ts
+import {
+	collectFormControls,
+	readControlLabel,
+	readFieldsetLabel,
+	readForm,
+	readFormField,
+	readFormInput,
+	readLabelText,
+} from '@orkestrel/form/browser'
+
+const element = document.createElement('form')
+element.innerHTML =
+	'<label>Email<input type="email" name="email" value="ada@example.test" required></label><fieldset><legend>Topics</legend><label><input type="checkbox" name="topics" value="news" checked>News</label><label><input type="checkbox" name="topics" value="tips">Tips</label></fieldset>'
+collectFormControls(element).has('email') // true
+const label = element.querySelector('label')
+const email = element.querySelector<HTMLInputElement>('input[name="email"]')
+const topics = Array.from(element.querySelectorAll<HTMLInputElement>('input[name="topics"]'))
+if (label !== null) readLabelText(label) // 'Email'
+if (email !== null) {
+	readControlLabel(email) // 'Email'
+	readFormInput('email', email) // { control: 'text', name: 'email', label: 'Email', rule: { required: true } }
+}
+readFieldsetLabel(topics) // 'Topics'
+readFormField('topics', topics).control // 'checkbox'
+const projection = readForm(element)
+projection.values // { email: 'ada@example.test', topics: ['news'] }
 ```
 
 ## Controls
@@ -1546,7 +1587,8 @@ responsibility; use the receipt's signal where the transport supports cancellati
 
 ## Native binding
 
-The binding borrows one document. Construction paints its answers into controls, including controls
+The binding borrows one document, whether its schema is written by hand or projected from the
+form's markup through `readForm`. Construction paints its answers into controls, including controls
 associated through the native `form` attribute. Unknown names and submitters stay outside the schema.
 Missing controls keep their logical answers. Incompatible controls and duplicate scalar controls
 raise a `CONTROL` binding error before answers or native values change. Radio and checkbox groups
@@ -1556,6 +1598,77 @@ A mutation observer follows membership, association, and native constraint attri
 During mutation-driven painting, a focused text input or textarea whose value changed since its last
 projection keeps that edit until the input event reads it. Explicit document fills and refreshes still
 project the document's answer. Replacement controls receive the document's value.
+
+### Read a form from native markup
+
+Use `readForm` to project a native `form` element's controls into a `FormProjection` carrying an
+audited `schema` with no `default` entries and the live `values` the controls hold at the read.
+Seed `createForm` with `{ values }` so the document opens with what the page held at the read,
+including empty controls and unchecked checkboxes (`false`), and so `createFormBinding` writes no
+markup default back over an emptied or bad-input control. Because the schema carries no `default`,
+clearing the document (`model.clear()`) returns each bound answer to what the page held at the read
+(or to the last accepted submission's baseline), and resetting the native form (`element.reset()`)
+returns bound controls to that same baseline while restoring unbound controls to their markup
+defaults. Overlay page-specific checks on the projected fields through `custom` rules before
+constructing the document.
+
+```ts
+import { createForm } from '@orkestrel/form'
+import { createFormBinding, readForm } from '@orkestrel/form/browser'
+
+const element = document.createElement('form')
+element.innerHTML =
+	'<label>View name<input name="view" required minlength="3"></label><label>Email<input type="email" name="email" value="ada@example.test" required></label><button type="submit">Save</button>'
+document.body.append(element)
+
+const { schema, values } = readForm(element)
+const model = createForm(
+	{
+		...schema,
+		fields: schema.fields.map((field) =>
+			field.name === 'view'
+				? {
+						...field,
+						rule: {
+							...field.rule,
+							custom: (entry) => (entry === 'All' ? 'That name is taken.' : true),
+						},
+					}
+				: field,
+		),
+	},
+	{ values },
+)
+const binding = createFormBinding(element, model)
+```
+
+`required` is the only native constraint repeated in the projected schema, and only on controls
+where the binding turns blanks or empty selections into absence (`text`, `search`, `email`, `url`,
+`tel`, `password`, `number`, `range`, `date`, `time`, `datetime-local`, `textarea`, single
+`select`, `select[multiple]`, and radio groups when any member declares `required`). Repeating
+`required` causes whitespace-only text and empty `list` controls to fail in the document before a
+receipt forms, even where HTML considers a space-filled `textarea` valid.
+
+Every other native constraint stays on its control, where the binding reads it through
+`readNativeMessages`: `email` and `url` type checks, `min`, `max`, `minlength`, `maxlength`,
+`step`, `pattern`, `accept`, `readonly`, native disablement, authored custom validity, and
+`required` on lone checkboxes (`confirm`), checkbox groups, and `file` inputs. Leaving those checks
+native avoids conflicts between core's lexical `email` dot check, unanchored `pattern`, and
+zero-based `step` versus the platform's own rules.
+
+`readForm` writes nothing to the page and throws a `FormBindingError` coded `CONTROL` naming the
+offending control or field when markup cannot project cleanly:
+
+- an input of type `month` or `week`, which the binding does not admit;
+- a name shared by two scalar controls or by controls of different kinds;
+- a nameless answer control declaring `required`, `pattern`, `min`, `max`, `step`, `minlength`, or
+  `maxlength`, because binding-owned `novalidate` would silence that check;
+- a form declaring no named answer controls, because a schema needs at least one field;
+- any projected schema or value refused by `auditSchema` or `matchesField`, such as duplicate
+  choice values or a refused `__proto__` field name.
+
+A control holding native bad input contributes no entry to `values` and throws no refusal. The
+binding clears that unreadable text when it opens, because it paints the absent answer.
 
 ### Bind an editable native form
 
@@ -1690,7 +1803,9 @@ const binding = createFormBinding(element, model, {
 
 Given a mounted Veneer `tags` instance, bind its native select and presenting input. The tags
 component commits free text with native input and change events. Initialize it before binding so
-the presenting input has no submitted name.
+the presenting input has no submitted name; `readForm` then projects the `select[multiple]` as a
+`list` field and skips the unconstrained nameless presenting input when a page reads its schema
+from markup, or you can declare the schema explicitly as shown in the following example.
 
 ```ts
 import { createForm } from '@orkestrel/form'
@@ -1771,21 +1886,34 @@ window.addEventListener(
 
 The browser admits text, search, email, URL, telephone, hidden, password, textarea, number, range,
 date, time, datetime-local, color, confirm, radio, single select, multiple select, checkbox groups,
-and file inputs. Blank strings become absence through the core's answer predicate; false, zero, and
+and file inputs. `readForm` projects that same set from native markup, reading controls in
+`element.elements` order (including external `form=` controls), mapping `select[multiple]` to
+`list`, single `select` to an open `select` with nonblank option choices, lone checkboxes to
+`confirm`, checkbox groups to `checkbox` labelled by the nearest shared `fieldset` legend, radio
+groups to a closed `select`, and hidden inputs to `text` with `hidden: true`. Wrapping `<label>`
+and `<legend>` elements strip nested answer controls so field labels carry only the words a person
+reads. Blank strings become absence through the core's answer predicate; false, zero, and
 empty lists remain answers. A password field accepts both `password` and `text` inputs, so a reveal
-toggle retains discovery, validation, and summary links without mirroring the value.
+toggle retains discovery, validation, and summary links without mirroring the value; `readForm`
+also projects a `text` input whose `autocomplete` carries `current-password` or `new-password` as a
+`password` field so reading a revealed password keeps the same contract.
 A number or range input whose own text parses to the document's number keeps that text, so a typed
 `1.50` survives every projection of `1.5`, and a different number rewrites it. The comparison reads
 the input's own locale-independent value with the document's equality, and blank text never matches.
 Numeric bad input remains a native error and never becomes NaN or a
-valid absent answer. Explicit refresh discards that unreadable native text and repaints the document's
+valid absent answer; `readForm` writes no `default` into the projected schema and omits a bad-input
+control from `values` without refusing it, so opening the binding never restores a markup default
+over an emptied or bad-input control.
+Explicit refresh discards that unreadable native text and repaints the document's
 answer; ordinary input, touch, and submit keep the text available for correction. Native constraints
 still apply, including authored custom errors. Compatible
 required and numeric/temporal bounds are reflected when appropriate; presence-only required never
 becomes must-be-checked for confirm or must-be-nonempty for a list.
 
 Native disabled controls, including disabled fieldsets with their first-legend exception, exclude
-a mounted field when every control in its group is disabled. A partially disabled choice group reads
+a mounted field when every control in its group is disabled. `readForm` writes neither `disabled`
+nor `locked` into the projected schema so native attributes retain live authority while `values`
+still carries each control's value. A partially disabled choice group reads
 its enabled controls. Declared and observable application disables retain their logical authority.
 The binding reverses only its own native exclusion. Repeating disable while the field is already
 excluded is the core's no-op; it does not acquire a second exclusion lease. A removed population
@@ -2100,8 +2228,9 @@ form.submit().success // true
 These invariants hold across [`src/core`](../src/core) and this guide.
 
 1. **Documented surface equals exported surface.** Every row in the `## Surface` tables is a real
-   barrel export of `src/core`, and every barrel export is a row — both directions, exhaustively.
-   Nothing in this module is internal, so the parity suite's internal list is empty.
+   barrel export of `src/core` or `src/browser`, and every barrel export is a row — both
+   directions, exhaustively. Nothing in this module is internal, so the parity suite's internal
+   list is empty.
 2. **Documented methods equal interface methods.** The `## Methods` table for `FormInterface` lists
    exactly its call-signature members, and the `Form` class implements every one and adds no public
    behavior beyond them.
@@ -2174,6 +2303,12 @@ These invariants hold across [`src/core`](../src/core) and this guide.
     spelling, never against a calendar, so `'2026-02-31'` is a valid `date` value here. Bounds also
     compare lexically, so operands and values must use the same precision; `'09:00'` sorts before
     `'09:00:00'`.
+15. **Markup projection stays sound and non-mutating.** `readForm` writes nothing to the page,
+    repeats `required` alone where mapped, and refuses incompatible or constrained nameless
+    controls with a `FormBindingError` coded `CONTROL`. Every returned `FormProjection` passes
+    `auditSchema` with no finding, passes `matchesField` for every value, opens through
+    `createForm(schema, { values })`, and binds the same element through `createFormBinding` with
+    no `CONTROL` error and no changed answer on the page.
 
 ## Concept inventory
 
@@ -2215,7 +2350,7 @@ next change knows what it is reopening. `Layer` names who owns the concept, and 
 | Group and choice `meta`                | out           | `meta` is on `FieldBase` alone, because a field carrier is what the first consumer asked for. The exact guards refuse it on `FormGroup` and `FieldChoice` until one asks.                                                                                                             |
 | Constraint-API binding                 | `src/browser` | Reflecting `required` and `minimum` onto real elements, and reading `validity` back, is binding work. It belongs where the elements are.                                                                                                                                              |
 | `FormData` and duplicate names         | `src/browser` | Several values under one name, the submitter button, and the `FormData` encoding are host wire formats. `FormValues` holds one answer per field name by design.                                                                                                                       |
-| Browser binding                        | `src/browser` | The native binding projects an existing document, admits native submission and reset, and owns neutral validation feedback. Applications retain persistence and navigation policy.                                                                                                    |
+| Browser binding                        | `src/browser` | The native binding projects an authored or markup-read (`readForm`) document, admits native submission and reset, and owns neutral validation feedback. Applications retain persistence and navigation policy.                                                                        |
 | Terminal adoption                      | terminal      | A terminal driver parking a whole form rather than one prompt belongs in the terminal package, on the same `answer` promise this document already exposes.                                                                                                                            |
 
 ## Tests
@@ -2223,11 +2358,13 @@ next change knows what it is reopening. `Layer` names who owns the concept, and 
 - [`tests/src/browser/FormBinding.test.ts`](../tests/src/browser/FormBinding.test.ts) covers native
   ownership, events, disabled state, feedback, focus, pending refusal, and reentrant teardown.
 - [`tests/src/browser/helpers.test.ts`](../tests/src/browser/helpers.test.ts) covers the native control
-  population and file-name boundary; [`tests/src/browser/validators.test.ts`](../tests/src/browser/validators.test.ts)
+  population, file-name boundary, `readForm`, and its label, fieldset, collection, input, and field
+  projection helpers; [`tests/src/browser/validators.test.ts`](../tests/src/browser/validators.test.ts)
   covers total native guards.
 - [`tests/src/browser/integration.test.ts`](../tests/src/browser/integration.test.ts) executes the
-  native guide example and a real keyboard/click editing and acknowledgement flow. It also drives
-  every subject of the `tests/fixtures/matrices/presentation.md` matrix against a real binding.
+  native guide examples and a real keyboard/click editing and acknowledgement flow. It also drives
+  every subject of the `tests/fixtures/matrices/presentation.md` and
+  `tests/fixtures/matrices/projection.md` matrices against real bindings and markup projections.
 
 - [`tests/guides.test.ts`](../tests/guides.test.ts) — the `## Surface` ↔ barrel bijection, the
   `FormInterface` ↔ `Form` method bijection, and the equality gate: every `Summary` cell against its

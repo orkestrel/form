@@ -1,5 +1,5 @@
 import type { EmitterErrorHandler, EmitterHooks, EmitterInterface } from '@orkestrel/emitter'
-import type { FormInterface, FormSubmission } from '@src/core'
+import type { FormInterface, FormSchema, FormSubmission, FormValues } from '@src/core'
 
 /** Represents a native answer control admitted by the binding. */
 export type FormControl = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
@@ -67,4 +67,10 @@ export interface FormBindingAttribute {
 export interface FormBindingValidity {
 	readonly original: string
 	readonly value: string
+}
+
+/** Holds the schema and the answers that a native form's markup declares. */
+export interface FormProjection {
+	readonly schema: FormSchema
+	readonly values: FormValues
 }

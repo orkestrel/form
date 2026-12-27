@@ -5,14 +5,18 @@ import {
 	BrowserScenarioHarness,
 	buildBrowserStateScenarios,
 	collectBrowserMatrixCases,
+	collectProjectionCases,
 	createBrowserScenarioHarness,
+	createMarkupForm,
 	createNativeFormFixture,
 	driveBrowserMatrixCase,
 	drivePresentationCase,
+	driveProjectionCase,
 	editNativeAnswer,
 	readNativeInput,
 	readPresentationFeedback,
 } from './setupBrowser.js'
+import { createProjectionSubject } from './setup.js'
 
 describe('presentation fixtures', () => {
 	it('reads authored, cleared, refused, and stale feedback apart', () => {
@@ -116,5 +120,29 @@ describe('native form fixtures', () => {
 		expect(collected).toHaveLength(1)
 		expect(collected[0]?.observed).toStrictEqual({ to: 'bound', outcome: 'reset' })
 		expect(buildBrowserStateScenarios().length).toBeGreaterThan(0)
+	})
+
+	it('mounts markup forms and drives projection subjects cleanly', async () => {
+		const markup = createMarkupForm('<form><input name="title" value="Notes"></form>')
+		try {
+			expect(markup.host.isConnected).toBe(true)
+			expect(markup.element.elements).toHaveLength(1)
+		} finally {
+			markup.destroy()
+		}
+		expect(markup.host.isConnected).toBe(false)
+		expect(() => createMarkupForm('<div></div>')).toThrow('requires a form')
+
+		const observed = await driveProjectionCase(createProjectionSubject({ control: 'email' }))
+		expect(observed.observed).toStrictEqual({
+			result: 'field',
+			field: 'text',
+			required: 'no',
+			answer: 'default',
+			bound: 'active',
+		})
+		const collected = await collectProjectionCases([createProjectionSubject({ control: 'month' })])
+		expect(collected).toHaveLength(1)
+		expect(collected[0]?.observed.result).toBe('refused')
 	})
 })

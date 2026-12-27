@@ -21,6 +21,8 @@ import {
 	MATRIX_VALUES,
 	PRESENTATION_AXES,
 	PRESENTATION_SUBJECTS,
+	PROJECTION_AXES,
+	PROJECTION_SUBJECTS,
 	RULE_APPLICABILITY,
 	STRING_FIELDS,
 	ValidationCounter,
@@ -47,6 +49,7 @@ import {
 	createNameBudgetCases,
 	createNodeBudgetSchema,
 	createNodePopulationSchema,
+	createProjectionSubject,
 	createRepeatValidator,
 	createSequenceValidator,
 	createStringBudgetCases,
@@ -64,6 +67,7 @@ import {
 	validateAddress,
 	validateAddresses,
 	validateBusiness,
+	validateViewName,
 } from './setup.js'
 
 const BOUNDARY_STRING = 'x'.repeat(STRING_LIMIT)
@@ -378,6 +382,9 @@ describe('custom validator fixtures', () => {
 		expect(validateAddresses('ada@example.com, grace@example.com')).toBe(true)
 		expect(validateAddresses('ada@example.com, invalid')).toBe('Every address must be valid')
 		expect(validateAddresses(42)).toBe(true)
+
+		expect(validateViewName('All')).toBe('That name is taken.')
+		expect(validateViewName('Inbox')).toBe(true)
 	})
 
 	it('records form refusals and abandonment outcomes across lifecycle states', async () => {
@@ -419,6 +426,24 @@ describe('core matrix and scenario fixtures', () => {
 		)
 		expect(new Set(labels).size).toBe(size)
 		expect(labels).toHaveLength(size)
+	})
+
+	it('builds distinct projection subjects covering every declared axis value', () => {
+		const labels = PROJECTION_SUBJECTS.map((subject) => Object.values(subject).join('/'))
+		expect(new Set(labels).size).toBe(PROJECTION_SUBJECTS.length)
+		for (const [axis, values] of Object.entries(PROJECTION_AXES)) {
+			const seen = new Set(PROJECTION_SUBJECTS.map((subject) => String(subject[axis])))
+			expect([...values].filter((value) => !seen.has(value))).toStrictEqual([])
+		}
+		expect(createProjectionSubject({ control: 'email' })).toStrictEqual({
+			control: 'email',
+			population: 'one',
+			constraint: 'plain',
+			value: 'default',
+			enablement: 'enabled',
+			association: 'descendant',
+			moment: 'at-read',
+		})
 	})
 
 	it('drives CoreScenarioHarness and reads CoreLifecycleState accurately', () => {

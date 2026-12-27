@@ -1,23 +1,40 @@
-import { createFormBinding } from '@src/browser'
+import { createFormBinding, readForm } from '@src/browser'
 import { createForm } from '@src/core'
 import {
+	appendMatrixConflict,
+	createRecorder,
 	createTeardown,
+	dropMatrixRow,
 	executeScenarios,
 	filterMatrixDistinct,
 	parseMatrix,
 	requireValue,
+	scanMatrix,
 	scanMatrixCases,
+	scanMatrixIdle,
+	scanMatrixSilent,
+	scanMatrixUnlisted,
 } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import formMatrixMarkdown from '../../fixtures/matrices/form.md?raw'
 import presentationMatrixMarkdown from '../../fixtures/matrices/presentation.md?raw'
-import { BROWSER_MATRIX_SUBJECTS, PRESENTATION_SUBJECTS } from '../../setup.js'
+import projectionMatrixMarkdown from '../../fixtures/matrices/projection.md?raw'
+import {
+	BROWSER_MATRIX_SUBJECTS,
+	PRESENTATION_SUBJECTS,
+	PROJECTION_AXES,
+	PROJECTION_SUBJECTS,
+	validateViewName,
+} from '../../setup.js'
 import {
 	buildBrowserStateScenarios,
 	collectBrowserMatrixCases,
+	collectProjectionCases,
 	createBrowserScenarioHarness,
+	createMarkupForm,
 	drivePresentationCase,
+	readNativeInput,
 } from '../../setupBrowser.js'
 
 describe('browser integration', () => {
@@ -110,5 +127,144 @@ describe('browser integration', () => {
 
 		expect(scanMatrixCases(matrix, cases, 'ruled')).toStrictEqual([])
 		expect(scanMatrixCases(matrix, cases, 'today')).toStrictEqual([])
+	})
+
+	it('reads a native form, overlays a page rule, and binds native and document checks together', async () => {
+		const fixture = createMarkupForm(
+			'<form><label>View name<input name="view" required minlength="3"></label><label>Email<input type="email" name="email" value="ada@example.test" required></label><button type="submit">Save</button></form>',
+		)
+		try {
+			const { schema, values } = readForm(fixture.element)
+			const model = createForm(
+				{
+					...schema,
+					fields: schema.fields.map((field) =>
+						field.name === 'view'
+							? {
+									...field,
+									rule: {
+										...field.rule,
+										custom: validateViewName,
+									},
+								}
+							: field,
+					),
+				},
+				{ values },
+			)
+			const binding = createFormBinding(fixture.element, model)
+			try {
+				const view = readNativeInput(fixture.host, 'view')
+				await userEvent.fill(view, 'All')
+				fixture.element.requestSubmit()
+				expect(model.pending).toBeUndefined()
+				expect(model.errors).toStrictEqual([{ field: 'view', message: 'That name is taken.' }])
+
+				await userEvent.fill(view, 'ab')
+				fixture.element.requestSubmit()
+				expect(model.pending).toBeUndefined()
+
+				await userEvent.fill(view, 'Inbox')
+				fixture.element.requestSubmit()
+				const receipt = requireValue(model.pending)
+				expect(receipt.values).toStrictEqual({ view: 'Inbox', email: 'ada@example.test' })
+				expect(model.accept(receipt)).toBe(true)
+			} finally {
+				binding.destroy()
+				model.destroy()
+			}
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('keeps revealed passwords, empty dynamic selects, and disabled radio groups sound across changes', () => {
+		const fixture = createMarkupForm(
+			'<form><input type="text" name="secret" autocomplete="current-password" value="open" required><select name="country" required></select><select multiple name="tags" required></select><fieldset disabled><legend>Plan</legend><label><input type="radio" name="plan" value="a" required>A</label><label><input type="radio" name="plan" value="b">B</label></fieldset></form>',
+		)
+		try {
+			const projection = readForm(fixture.element)
+			const errors = createRecorder<readonly [unknown]>()
+			const model = createForm(projection.schema, { values: projection.values })
+			const binding = createFormBinding(fixture.element, model, { on: { error: errors.handler } })
+			try {
+				const secret = readNativeInput(fixture.host, 'secret')
+				const country = requireValue(fixture.element.querySelector('select[name="country"]'))
+				const tags = requireValue(fixture.element.querySelector('select[name="tags"]'))
+				const fieldset = requireValue(fixture.element.querySelector('fieldset'))
+
+				secret.type = 'password'
+				binding.refresh()
+				expect(errors.count).toBe(0)
+				expect(model.values.secret).toBe('open')
+
+				const lv = document.createElement('option')
+				lv.value = 'lv'
+				lv.text = 'Latvia'
+				lv.selected = true
+				country.append(lv)
+				country.dispatchEvent(new Event('change', { bubbles: true }))
+
+				const token = document.createElement('option')
+				token.value = 'urgent'
+				token.text = 'urgent'
+				token.selected = true
+				tags.append(token)
+				tags.dispatchEvent(new Event('change', { bubbles: true }))
+
+				expect(model.disabled.has('plan')).toBe(true)
+				expect(model.valid).toBe(true)
+
+				fieldset.disabled = false
+				binding.refresh()
+				expect(model.disabled.has('plan')).toBe(false)
+				expect(model.valid).toBe(false)
+				expect(errors.count).toBe(0)
+			} finally {
+				binding.destroy()
+				model.destroy()
+			}
+		} finally {
+			fixture.destroy()
+		}
+	})
+})
+
+describe('projection decision matrix', () => {
+	const matrix = parseMatrix('projection', projectionMatrixMarkdown)
+
+	it('passes structural validation, axis coverage, silence, idle checks, and real browser parity', async () => {
+		expect(scanMatrix(matrix)).toStrictEqual([])
+		for (const [axis, values] of Object.entries(PROJECTION_AXES)) {
+			expect(scanMatrixUnlisted(matrix, axis, values)).toStrictEqual([])
+		}
+		for (const outcome of ['result', 'field', 'required', 'answer', 'bound']) {
+			expect(scanMatrixSilent(matrix, PROJECTION_SUBJECTS, outcome, 'ruled')).toStrictEqual([])
+		}
+		expect(scanMatrixIdle(matrix, PROJECTION_SUBJECTS, 'ruled')).toStrictEqual([])
+		expect(scanMatrixIdle(matrix, PROJECTION_SUBJECTS, 'today')).toStrictEqual([])
+
+		const cases = await collectProjectionCases(PROJECTION_SUBJECTS)
+		const distinct = filterMatrixDistinct(cases)
+		expect(distinct.length).toBe(cases.length)
+		expect(scanMatrixCases(matrix, distinct, 'ruled')).toStrictEqual([])
+		expect(scanMatrixCases(matrix, distinct, 'today')).toStrictEqual([])
+	})
+
+	it('catches a dropped row, a conflicting row, an unlisted axis value, and an unreached row', () => {
+		const dropped = dropMatrixRow(matrix, 'projection-11')
+		const conflicted = appendMatrixConflict(matrix, 'projection-11', 'field', 'editor')
+		const withoutMonth = PROJECTION_SUBJECTS.filter((subject) => subject.control !== 'month')
+
+		expect(scanMatrixSilent(dropped, PROJECTION_SUBJECTS, 'field', 'ruled').length).toBeGreaterThan(
+			0,
+		)
+		expect(scanMatrix(conflicted).some((finding) => finding.rule === 'conflict')).toBe(true)
+		expect(
+			scanMatrixUnlisted(matrix, 'control', ['unlisted_control']).map((finding) => finding.id),
+		).toStrictEqual(['unlisted_control'])
+		expect(
+			scanMatrixIdle(matrix, withoutMonth, 'ruled').map((finding) => finding.id),
+		).toStrictEqual(['projection-1'])
 	})
 })

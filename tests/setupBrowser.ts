@@ -9,9 +9,11 @@ import type {
 } from '@src/core'
 import type { MatrixCase, MatrixSubject, RecorderInterface, StateScenario } from '@orkestrel/test'
 import type { BindingLifecycleEvent, BindingLifecycleState } from './setup.js'
-import { createFormBinding, isFormBindingError, isFormControl } from '@src/browser'
-import { createForm } from '@src/core'
+import { createFormBinding, isFormBindingError, isFormControl, readForm } from '@src/browser'
+import { auditSchema, createForm, matchesField } from '@src/core'
+import { attempt } from '@orkestrel/contract'
 import { createRecorder, requireValue, waitForDelay } from '@orkestrel/test'
+import { userEvent } from 'vitest/browser'
 
 export interface NativeFormFixture {
 	readonly host: HTMLDivElement
@@ -19,6 +21,31 @@ export interface NativeFormFixture {
 	readonly document: FormInterface
 	readonly binding: FormBindingInterface
 	destroy(): void
+}
+
+export interface MarkupFormFixture {
+	readonly host: HTMLDivElement
+	readonly element: HTMLFormElement
+	destroy(): void
+}
+
+/** Mounts a connected DOM container carrying one native form for markup-reader proofs. */
+export function createMarkupForm(markup: string): MarkupFormFixture {
+	const host = document.createElement('div')
+	host.innerHTML = markup
+	const element = host.querySelector('form')
+	if (element === null) {
+		host.remove()
+		throw new Error('The fixture requires a form')
+	}
+	document.body.append(host)
+	return {
+		host,
+		element,
+		destroy() {
+			host.remove()
+		},
+	}
 }
 
 export interface NativeControlCase {
@@ -822,4 +849,328 @@ function readBindingEvent(name: string): BindingLifecycleEvent {
 		default:
 			throw new Error(`Unknown binding event: ${name}`)
 	}
+}
+
+function buildProjectionControl(subject: MatrixSubject): string {
+	const control = String(subject.control)
+	const population = String(subject.population)
+	const constraint = String(subject.constraint)
+	const value = String(subject.value)
+	const enablement = String(subject.enablement)
+	const association = String(subject.association)
+	const moment = String(subject.moment)
+	const formAttr = association === 'external' ? ' form="projection-form"' : ''
+	const disabledAttr = enablement === 'disabled-control' ? ' disabled' : ''
+	const nameAttr = association === 'nameless' ? '' : ' name="answer"'
+	const unanswered =
+		(constraint === 'required' && value === 'default') ||
+		value === 'blank-option' ||
+		value === 'blank-text'
+
+	if (control === 'empty' || population === 'empty') return '<button type="submit">Send</button>'
+	if (population === 'duplicate')
+		return `<input${nameAttr}${formAttr}><input${nameAttr}${formAttr}>`
+	if (population === 'mixed')
+		return `<input type="checkbox"${nameAttr} value="a"${formAttr}><input type="hidden"${nameAttr} value="0"${formAttr}>`
+	if (population === 'duplicate-choice')
+		return `<input type="radio"${nameAttr} value="same"${formAttr}><input type="radio"${nameAttr} value="same"${formAttr}>`
+	if (control === 'output')
+		return `<input name="companion" value="ok"><output${nameAttr}${formAttr}>42</output>`
+	if (control === 'button')
+		return `<input name="companion" value="ok"><button type="submit"${nameAttr}${formAttr}>Send</button>`
+	if (association === 'nameless') {
+		const attrs =
+			constraint === 'required'
+				? ' required'
+				: constraint === 'bound'
+					? ' type="number" min="5"'
+					: constraint === 'step'
+						? ' type="number" step="2"'
+						: constraint === 'pattern'
+							? ' pattern="[A-Z]+"'
+							: ''
+		return `<input name="companion" value="ok"><input${attrs}${disabledAttr}${formAttr}>`
+	}
+
+	const requiredAttr = constraint === 'required' ? ' required' : ''
+	const extra =
+		constraint === 'bound'
+			? ' min="10" value="5"'
+			: constraint === 'step'
+				? ' min="0" step="2" value="3"'
+				: constraint === 'pattern'
+					? ' pattern="[A-Z]+" value="lower"'
+					: constraint === 'type'
+						? ' value="not-an-email"'
+						: ''
+
+	switch (control) {
+		case 'month':
+			return `<input type="month"${nameAttr}${formAttr}>`
+		case 'week':
+			return `<input type="week"${nameAttr}${formAttr}>`
+		case 'text':
+			return `<label>Text<input type="text"${nameAttr}${unanswered || extra !== '' ? '' : ' value="Ada"'}${extra}${requiredAttr}${disabledAttr}${formAttr}></label>`
+		case 'search':
+			return `<input type="search"${nameAttr}${unanswered ? '' : ' value="Ada"'}${requiredAttr}${disabledAttr}${formAttr}>`
+		case 'email':
+			return `<input type="email"${nameAttr}${unanswered || extra !== '' ? '' : ' value="ada@example.test"'}${extra}${requiredAttr}${disabledAttr}${formAttr}>`
+		case 'url':
+			return `<input type="url"${nameAttr}${unanswered ? '' : ' value="https://example.test"'}${requiredAttr}${disabledAttr}${formAttr}>`
+		case 'tel':
+			return `<input type="tel"${nameAttr}${unanswered ? '' : ' value="555-0100"'}${requiredAttr}${disabledAttr}${formAttr}>`
+		case 'password':
+			return `<input type="password"${nameAttr}${unanswered ? '' : ' value="secret"'}${requiredAttr}${disabledAttr}${formAttr}>`
+		case 'revealed-password':
+			return `<input type="text" autocomplete="current-password"${nameAttr}${unanswered ? '' : ' value="secret"'}${requiredAttr}${disabledAttr}${formAttr}>`
+		case 'number':
+			return `<input type="number"${nameAttr}${unanswered || extra !== '' ? '' : ' value="42"'}${extra}${requiredAttr}${disabledAttr}${formAttr}>`
+		case 'range':
+			return `<input type="range"${nameAttr} value="40"${requiredAttr}${disabledAttr}${formAttr}>`
+		case 'date':
+			return `<input type="date"${nameAttr}${unanswered ? '' : ' value="2026-08-15"'}${requiredAttr}${disabledAttr}${formAttr}>`
+		case 'time':
+			return `<input type="time"${nameAttr}${unanswered ? '' : ' value="09:30"'}${requiredAttr}${disabledAttr}${formAttr}>`
+		case 'datetime-local':
+			return `<input type="datetime-local"${nameAttr}${unanswered ? '' : ' value="2026-08-15T09:30"'}${requiredAttr}${disabledAttr}${formAttr}>`
+		case 'color':
+			return `<input type="color"${nameAttr} value="#336699"${requiredAttr}${disabledAttr}${formAttr}>`
+		case 'textarea':
+			return `<textarea${nameAttr}${requiredAttr}${disabledAttr}${formAttr}>${unanswered ? '' : 'First line'}</textarea>`
+		case 'select-single':
+			return moment === 'options-added'
+				? `<select${nameAttr}${requiredAttr}${disabledAttr}${formAttr}></select>`
+				: value === 'blank-option' || unanswered
+					? `<select${nameAttr}${requiredAttr}${disabledAttr}${formAttr}><option value="">Choose</option><option value="a">A</option></select>`
+					: `<select${nameAttr}${requiredAttr}${disabledAttr}${formAttr}><option value="">Choose</option><option value="a" selected>A</option><option value="b">B</option></select>`
+		case 'select-multiple':
+			return moment === 'options-added'
+				? `<select multiple${nameAttr}${requiredAttr}${disabledAttr}${formAttr}></select>`
+				: `<select multiple${nameAttr}${requiredAttr}${disabledAttr}${formAttr}><option value="a"${unanswered ? '' : ' selected'}>A</option><option value="b">B</option></select>`
+		case 'checkbox':
+			return population === 'group'
+				? `<fieldset><legend>Topics</legend><label><input type="checkbox"${nameAttr} value="a"${unanswered ? '' : ' checked'}${requiredAttr}${disabledAttr}${formAttr}>A</label><label><input type="checkbox"${nameAttr} value="b"${disabledAttr}${formAttr}>B</label></fieldset>`
+				: `<input type="checkbox"${nameAttr}${unanswered ? '' : ' checked'}${requiredAttr}${disabledAttr}${formAttr}>`
+		case 'radio':
+			return `<fieldset><legend>Plan</legend><label><input type="radio"${nameAttr} value="a"${unanswered ? '' : ' checked'}${requiredAttr}${disabledAttr}${formAttr}>A</label><label><input type="radio"${nameAttr} value="b"${disabledAttr}${formAttr}>B</label></fieldset>`
+		case 'hidden':
+			return `<input type="hidden"${nameAttr}${unanswered ? '' : ' value="tok"'}${requiredAttr}${disabledAttr}${formAttr}>`
+		case 'file':
+			return `<input type="file"${nameAttr} multiple accept="image/png, .jpg"${requiredAttr}${disabledAttr}${formAttr}>`
+		default:
+			throw new Error(`Unknown projection control: ${control}`)
+	}
+}
+
+function wrapProjectionMarkup(inner: string, subject: MatrixSubject): string {
+	const enablement = String(subject.enablement)
+	const association = String(subject.association)
+	const wrapped =
+		enablement === 'disabled-fieldset'
+			? `<fieldset disabled>${inner}</fieldset>`
+			: enablement === 'first-legend'
+				? `<fieldset disabled><legend>${inner}</legend><input name="other" value="x"></fieldset>`
+				: enablement === 'inert-ancestor'
+					? `<div inert>${inner}</div>`
+					: inner
+	return association === 'external'
+		? `<form id="projection-form"></form>${wrapped}`
+		: `<form id="projection-form">${wrapped}</form>`
+}
+
+/** Drives one real `readForm` + `createForm` + `createFormBinding` subject in the browser. */
+export async function driveProjectionCase(subject: MatrixSubject): Promise<MatrixCase> {
+	const label = Object.values(subject).join('/')
+	const markup = wrapProjectionMarkup(buildProjectionControl(subject), subject)
+	const fixture = createMarkupForm(markup)
+	try {
+		const targetControl = Array.from(fixture.element.elements).find(
+			(entry) => isFormControl(entry) && entry.name === 'answer',
+		)
+		if (subject.constraint === 'custom' && isFormControl(targetControl))
+			targetControl.setCustomValidity('Authored refusal')
+		if (subject.value === 'edited' && isFormControl(targetControl)) {
+			if (targetControl instanceof HTMLInputElement && targetControl.type === 'checkbox')
+				targetControl.checked = true
+			else targetControl.value = 'Grace'
+		}
+		if (subject.value === 'emptied') {
+			for (const entry of Array.from(fixture.element.elements)) {
+				if (!isFormControl(entry) || entry.name !== 'answer') continue
+				if (entry instanceof HTMLSelectElement) entry.selectedIndex = -1
+				else if (
+					entry instanceof HTMLInputElement &&
+					(entry.type === 'checkbox' || entry.type === 'radio')
+				)
+					entry.checked = false
+				else entry.value = ''
+			}
+		}
+		if (subject.value === 'blank-text' && targetControl instanceof HTMLTextAreaElement)
+			targetControl.value = '   '
+		if (subject.value === 'bad' && targetControl instanceof HTMLInputElement) {
+			targetControl.value = ''
+			await userEvent.click(targetControl)
+			await userEvent.keyboard('-')
+			if (!targetControl.validity.badInput) throw new Error('Expected native numeric badInput')
+		}
+
+		const beforeHTML = fixture.host.innerHTML
+		const beforeState = readNativeState(fixture.element)
+		const read = attempt(() => readForm(fixture.element))
+		if (!read.success) {
+			if (!isFormBindingError(read.error) || read.error.code !== 'CONTROL') throw read.error
+			if (fixture.host.innerHTML !== beforeHTML)
+				throw new Error('Refused readForm mutated the page')
+			return {
+				label,
+				subject,
+				observed: {
+					result: 'refused',
+					field: 'absent',
+					required: 'absent',
+					answer: 'absent',
+					bound: 'absent',
+				},
+			}
+		}
+
+		const projection = read.value
+		const faults = auditSchema(projection.schema)
+		if (faults.length > 0) throw new Error(`auditSchema failed: ${faults.join('; ')}`)
+		for (const [name, entry] of Object.entries(projection.values)) {
+			const declared = projection.schema.fields.find((field) => field.name === name)
+			if (declared === undefined || !matchesField(declared, entry))
+				throw new Error(`Value for "${name}" failed matchesField`)
+		}
+
+		const declared = projection.schema.fields.find((field) => field.name === 'answer')
+		if (declared === undefined) {
+			return {
+				label,
+				subject,
+				observed: {
+					result: 'skipped',
+					field: 'absent',
+					required: 'absent',
+					answer: 'absent',
+					bound: 'absent',
+				},
+			}
+		}
+
+		const model = createForm(projection.schema, { values: projection.values })
+		const bindingErrors = createRecorder<readonly [unknown]>()
+		const submissions = createRecorder<readonly [FormSubmission, HTMLElement | undefined]>()
+		const binding = createFormBinding(fixture.element, model, {
+			on: { error: bindingErrors.handler, submit: submissions.handler },
+		})
+		try {
+			const controlErrors = bindingErrors.calls.filter(
+				([error]) => isFormBindingError(error) && error.code === 'CONTROL',
+			)
+			if (controlErrors.length > 0) throw new Error('Binding raised CONTROL error')
+
+			const afterState = readNativeState(fixture.element)
+			const unchanged =
+				subject.value === 'bad'
+					? isFormControl(targetControl) &&
+						targetControl.value === '' &&
+						!Object.hasOwn(model.values, 'answer')
+					: JSON.stringify(beforeState) === JSON.stringify(afterState)
+			const hasAnswer = Object.hasOwn(projection.values, 'answer')
+			const answerValue = hasAnswer ? projection.values.answer : undefined
+			const emptyAnswer = !hasAnswer || (Array.isArray(answerValue) && answerValue.length === 0)
+			const answer =
+				subject.value === 'emptied' || subject.value === 'bad'
+					? emptyAnswer && unchanged
+						? 'empty'
+						: 'unexpected'
+					: subject.value === 'blank-option' || subject.value === 'blank-text'
+						? emptyAnswer && !Object.hasOwn(model.values, 'answer')
+							? 'empty'
+							: 'unexpected'
+						: subject.value === 'edited'
+							? hasAnswer && unchanged
+								? 'preserved'
+								: 'lost'
+							: unchanged
+								? 'default'
+								: 'changed'
+
+			if (subject.moment === 'added-known') {
+				const extra = document.createElement('input')
+				extra.type = 'checkbox'
+				extra.name = 'answer'
+				extra.value = 'c'
+				fixture.element.append(extra)
+				binding.refresh()
+			} else if (subject.moment === 'removed' && isFormControl(targetControl)) {
+				targetControl.remove()
+				binding.refresh()
+			} else if (
+				subject.moment === 'attribute-changed' &&
+				targetControl instanceof HTMLInputElement
+			) {
+				targetControl.type = 'password'
+				binding.refresh()
+			} else if (subject.moment === 'options-added' && targetControl instanceof HTMLSelectElement) {
+				const option = document.createElement('option')
+				option.value = 'added'
+				option.text = 'Added'
+				option.selected = true
+				targetControl.append(option)
+				targetControl.dispatchEvent(new Event('change', { bubbles: true }))
+				binding.refresh()
+			}
+
+			const lateControlErrors = bindingErrors.calls.filter(
+				([error]) => isFormBindingError(error) && error.code === 'CONTROL',
+			)
+			if (lateControlErrors.length > 0) throw new Error('Binding raised CONTROL error after change')
+
+			const bound = readBoundOutcome(fixture.element, model, submissions)
+
+			return {
+				label,
+				subject,
+				observed: {
+					result: 'field',
+					field: declared.control,
+					required: declared.rule?.required === true ? 'yes' : 'no',
+					answer,
+					bound,
+				},
+			}
+		} finally {
+			binding.destroy()
+			model.destroy()
+		}
+	} finally {
+		fixture.destroy()
+	}
+}
+
+/** Drives a population of projection matrix subjects sequentially in the browser. */
+export async function collectProjectionCases(
+	subjects: readonly MatrixSubject[],
+): Promise<readonly MatrixCase[]> {
+	const cases: MatrixCase[] = []
+	for (const subject of subjects) {
+		cases.push(await driveProjectionCase(subject))
+	}
+	return cases
+}
+
+function readBoundOutcome(
+	element: HTMLFormElement,
+	model: FormInterface,
+	submissions: RecorderInterface<readonly [FormSubmission, HTMLElement | undefined]>,
+): string {
+	if (model.disabled.has('answer')) return 'excluded'
+	element.requestSubmit()
+	if (submissions.count === 1) return 'active'
+	return model.errors.some((error) => error.field === 'answer')
+		? 'document-refusal'
+		: 'native-refusal'
 }

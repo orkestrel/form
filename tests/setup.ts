@@ -790,6 +790,10 @@ export function validateAddresses(value: FieldValue | undefined): true | string 
 		: 'Every address must be valid'
 }
 
+export function validateViewName(value: FieldValue | undefined): true | string {
+	return value === 'All' ? 'That name is taken.' : true
+}
+
 export const FORM_SCHEMA: FormSchema = {
 	label: 'Sign up',
 	groups: [{ name: 'account', label: 'Account' }],
@@ -1036,6 +1040,179 @@ export const PRESENTATION_AXES: Readonly<Record<string, readonly string[]>> = Ob
 /** Lists every subject of the presentation matrix, each driven against a real `FormBinding`. */
 export const PRESENTATION_SUBJECTS: readonly MatrixSubject[] =
 	buildMatrixSubjects(PRESENTATION_AXES)
+
+/** Lists every condition column of `tests/fixtures/matrices/projection.md` with its values. */
+export const PROJECTION_AXES: Readonly<Record<string, readonly string[]>> = Object.freeze({
+	control: Object.freeze([
+		'text',
+		'search',
+		'email',
+		'url',
+		'tel',
+		'password',
+		'revealed-password',
+		'number',
+		'range',
+		'date',
+		'time',
+		'datetime-local',
+		'color',
+		'textarea',
+		'select-single',
+		'select-multiple',
+		'checkbox',
+		'radio',
+		'hidden',
+		'file',
+		'output',
+		'button',
+		'month',
+		'week',
+		'empty',
+	]),
+	population: Object.freeze(['one', 'group', 'duplicate', 'mixed', 'duplicate-choice', 'empty']),
+	constraint: Object.freeze(['plain', 'required', 'bound', 'step', 'pattern', 'type', 'custom']),
+	value: Object.freeze(['default', 'edited', 'emptied', 'bad', 'blank-option', 'blank-text']),
+	enablement: Object.freeze([
+		'enabled',
+		'disabled-control',
+		'disabled-fieldset',
+		'first-legend',
+		'inert-ancestor',
+	]),
+	association: Object.freeze(['descendant', 'external', 'nameless']),
+	moment: Object.freeze([
+		'at-read',
+		'added-known',
+		'removed',
+		'attribute-changed',
+		'options-added',
+	]),
+})
+
+/** Builds one projection matrix subject by overlaying overrides on the default text control row. */
+export function createProjectionSubject(
+	overrides?: Readonly<Partial<Record<string, string>>>,
+): MatrixSubject {
+	return Object.freeze({
+		control: 'text',
+		population: 'one',
+		constraint: 'plain',
+		value: 'default',
+		enablement: 'enabled',
+		association: 'descendant',
+		moment: 'at-read',
+		...overrides,
+	})
+}
+
+/** Lists every driven subject of `tests/fixtures/matrices/projection.md`. */
+export const PROJECTION_SUBJECTS: readonly MatrixSubject[] = Object.freeze([
+	// Refusals
+	createProjectionSubject({ control: 'month' }),
+	createProjectionSubject({ control: 'week' }),
+	createProjectionSubject({ control: 'text', population: 'duplicate' }),
+	createProjectionSubject({ control: 'checkbox', population: 'mixed' }),
+	createProjectionSubject({ control: 'radio', population: 'duplicate-choice' }),
+	createProjectionSubject({ control: 'empty', population: 'empty' }),
+	createProjectionSubject({ control: 'text', constraint: 'required', association: 'nameless' }),
+	createProjectionSubject({ control: 'number', constraint: 'bound', association: 'nameless' }),
+	createProjectionSubject({ control: 'number', constraint: 'step', association: 'nameless' }),
+	createProjectionSubject({ control: 'text', constraint: 'pattern', association: 'nameless' }),
+	// Skipped controls
+	createProjectionSubject({ control: 'output' }),
+	createProjectionSubject({ control: 'button' }),
+	createProjectionSubject({ control: 'text', association: 'nameless' }),
+	// Mapping table
+	createProjectionSubject({ control: 'text' }),
+	createProjectionSubject({ control: 'search' }),
+	createProjectionSubject({ control: 'email' }),
+	createProjectionSubject({ control: 'url' }),
+	createProjectionSubject({ control: 'tel' }),
+	createProjectionSubject({ control: 'password' }),
+	createProjectionSubject({ control: 'revealed-password' }),
+	createProjectionSubject({ control: 'number' }),
+	createProjectionSubject({ control: 'range' }),
+	createProjectionSubject({ control: 'date' }),
+	createProjectionSubject({ control: 'time' }),
+	createProjectionSubject({ control: 'datetime-local' }),
+	createProjectionSubject({ control: 'color' }),
+	createProjectionSubject({ control: 'textarea' }),
+	createProjectionSubject({ control: 'select-single' }),
+	createProjectionSubject({ control: 'select-multiple' }),
+	createProjectionSubject({ control: 'checkbox', population: 'one' }),
+	createProjectionSubject({ control: 'checkbox', population: 'group' }),
+	createProjectionSubject({ control: 'radio', population: 'group' }),
+	createProjectionSubject({ control: 'hidden' }),
+	createProjectionSubject({ control: 'file' }),
+	// Constraints
+	createProjectionSubject({ control: 'text', constraint: 'required' }),
+	createProjectionSubject({ control: 'text', constraint: 'required', value: 'edited' }),
+	createProjectionSubject({ control: 'radio', population: 'group', constraint: 'required' }),
+	createProjectionSubject({ control: 'select-multiple', constraint: 'required' }),
+	createProjectionSubject({ control: 'color', constraint: 'required' }),
+	createProjectionSubject({ control: 'hidden', constraint: 'required' }),
+	createProjectionSubject({ control: 'checkbox', population: 'one', constraint: 'required' }),
+	createProjectionSubject({
+		control: 'checkbox',
+		population: 'one',
+		constraint: 'required',
+		value: 'edited',
+	}),
+	createProjectionSubject({ control: 'checkbox', population: 'group', constraint: 'required' }),
+	createProjectionSubject({ control: 'file', constraint: 'required' }),
+	createProjectionSubject({ control: 'number', constraint: 'bound' }),
+	createProjectionSubject({ control: 'number', constraint: 'step' }),
+	createProjectionSubject({ control: 'text', constraint: 'pattern' }),
+	createProjectionSubject({ control: 'email', constraint: 'type' }),
+	createProjectionSubject({ control: 'text', constraint: 'custom' }),
+	// Value states
+	createProjectionSubject({ control: 'text', value: 'edited' }),
+	createProjectionSubject({ control: 'text', value: 'emptied' }),
+	createProjectionSubject({ control: 'text', constraint: 'required', value: 'emptied' }),
+	createProjectionSubject({ control: 'checkbox', population: 'group', value: 'emptied' }),
+	createProjectionSubject({ control: 'select-multiple', value: 'emptied' }),
+	createProjectionSubject({ control: 'number', value: 'bad' }),
+	createProjectionSubject({ control: 'number', constraint: 'required', value: 'bad' }),
+	createProjectionSubject({
+		control: 'select-single',
+		constraint: 'required',
+		value: 'blank-option',
+	}),
+	createProjectionSubject({ control: 'textarea', constraint: 'required', value: 'blank-text' }),
+	// Enablement
+	createProjectionSubject({ control: 'text', enablement: 'disabled-control' }),
+	createProjectionSubject({
+		control: 'radio',
+		population: 'group',
+		constraint: 'required',
+		enablement: 'disabled-fieldset',
+	}),
+	createProjectionSubject({ control: 'text', enablement: 'first-legend' }),
+	createProjectionSubject({ control: 'text', enablement: 'inert-ancestor' }),
+	// Association
+	createProjectionSubject({ control: 'text', association: 'external' }),
+	// Moment
+	createProjectionSubject({ control: 'checkbox', population: 'group', moment: 'added-known' }),
+	createProjectionSubject({ control: 'text', moment: 'removed' }),
+	createProjectionSubject({
+		control: 'revealed-password',
+		constraint: 'required',
+		value: 'edited',
+		moment: 'attribute-changed',
+	}),
+	createProjectionSubject({
+		control: 'select-single',
+		constraint: 'required',
+		value: 'blank-option',
+		moment: 'options-added',
+	}),
+	createProjectionSubject({
+		control: 'select-multiple',
+		constraint: 'required',
+		moment: 'options-added',
+	}),
+])
 
 const CORE_SCENARIO_SCHEMA: FormSchema = Object.freeze({
 	fields: Object.freeze([
