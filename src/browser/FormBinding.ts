@@ -16,6 +16,7 @@ import {
 	matchesNativeNumber,
 	readFormControls,
 	readNativeMessages,
+	resetFormControls,
 } from './helpers.js'
 import { isFormControl } from './validators.js'
 
@@ -1083,6 +1084,14 @@ export class FormBinding implements FormBindingInterface {
 					if (field !== undefined)
 						this.#document.fill(field.name, readFormControls(field, [control]))
 				}
+				resetFormControls(
+					Array.from(this.#element.elements).filter(
+						(control) =>
+							!('name' in control) ||
+							typeof control.name !== 'string' ||
+							this.#document.field(control.name) === undefined,
+					),
+				)
 			} finally {
 				this.#reading = false
 			}

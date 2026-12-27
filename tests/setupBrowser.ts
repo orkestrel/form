@@ -201,6 +201,45 @@ export function editNativeAnswer(host: ParentNode, name: string, value: string |
 	control.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
+/** Reads what each control of a form holds, in native order. */
+export function readNativeState(element: HTMLFormElement): readonly unknown[] {
+	return Array.from(element.elements, (control) => {
+		if (control instanceof HTMLSelectElement)
+			return Array.from(control.selectedOptions, (option) => option.value)
+		if (control instanceof HTMLInputElement) {
+			if (control.type === 'file') return control.files?.length
+			if (control.type === 'checkbox' || control.type === 'radio') return control.checked
+			return control.value
+		}
+		return control instanceof HTMLTextAreaElement || control instanceof HTMLOutputElement
+			? control.value
+			: undefined
+	})
+}
+
+/** Moves each control of a form away from the default its markup declares. */
+export function disturbNativeState(element: HTMLFormElement): void {
+	const files = new DataTransfer()
+	files.items.add(new File(['a'], 'manifest.pdf'))
+	for (const control of element.elements) {
+		if (control instanceof HTMLSelectElement)
+			for (const option of control.options) option.selected = !option.defaultSelected
+		else if (control instanceof HTMLInputElement && control.type === 'file')
+			control.files = files.files
+		else if (
+			control instanceof HTMLInputElement &&
+			(control.type === 'checkbox' || control.type === 'radio')
+		)
+			control.checked = !control.defaultChecked
+		else if (
+			control instanceof HTMLInputElement ||
+			control instanceof HTMLTextAreaElement ||
+			control instanceof HTMLOutputElement
+		)
+			control.value = 'edited'
+	}
+}
+
 const BROWSER_SCENARIO_SCHEMA: FormSchema = Object.freeze({
 	fields: Object.freeze([
 		Object.freeze({
@@ -216,7 +255,7 @@ const BROWSER_SCENARIO_SCHEMA: FormSchema = Object.freeze({
 })
 
 const BROWSER_SCENARIO_MARKUP =
-	'<form><input name="email"><input name="note"><button type="button" data-action>Action</button><button type="submit">Save</button><button type="reset">Reset</button></form>'
+	'<form><input name="email"><input name="note"><input name="plain" value="default"><button type="button" data-action>Action</button><button type="submit">Save</button><button type="reset">Reset</button></form>'
 
 /** Owns one real browser `FormBinding` fixture for matrix and statechart proofs. */
 export class BrowserScenarioHarness {
@@ -444,8 +483,11 @@ export class BrowserScenarioHarness {
 				return 'rejected'
 			}
 			case 'reset': {
+				const plain = readNativeInput(this.#fixture.element, 'plain')
+				plain.value = 'edited'
 				this.#fixture.element.reset()
 				if (starting === 'destroyed' || this.#clears.count === 0) return 'ignored'
+				if (plain.value !== 'default') return 'cleared'
 				this.#state = 'bound'
 				return 'reset'
 			}

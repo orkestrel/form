@@ -196,3 +196,31 @@ export function readFormControls(
 	}
 	return value
 }
+
+/**
+ * Returns native controls to the defaults their markup declares, as a native form reset does.
+ * @param controls - The controls to reset, in native order; other elements stay as they are.
+ * @remarks Dispatches no event.
+ * @example
+ * ```ts
+ * const input = document.createElement('input')
+ * input.defaultValue = 'Ada'
+ * input.value = 'Grace'
+ * resetFormControls([input])
+ * input.value // 'Ada'
+ * ```
+ */
+export function resetFormControls(controls: readonly Element[]): void {
+	for (const control of controls) {
+		if (control instanceof HTMLInputElement) {
+			if (control.type === 'file') control.value = ''
+			else if (control.type === 'checkbox' || control.type === 'radio')
+				control.checked = control.defaultChecked
+			else control.value = control.defaultValue
+		} else if (control instanceof HTMLSelectElement) {
+			for (const option of Array.from(control.options)) option.selected = option.defaultSelected
+		} else if (control instanceof HTMLTextAreaElement || control instanceof HTMLOutputElement) {
+			control.value = control.defaultValue
+		}
+	}
+}

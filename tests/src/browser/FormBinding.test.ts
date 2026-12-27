@@ -5,7 +5,13 @@ import { createForm } from '@src/core'
 import { createRecorder, requireValue, waitForDelay } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import { userEvent } from 'vitest/browser'
-import { createNativeFormFixture, editNativeAnswer, readNativeInput } from '../../setupBrowser.js'
+import {
+	createNativeFormFixture,
+	disturbNativeState,
+	editNativeAnswer,
+	readNativeInput,
+	readNativeState,
+} from '../../setupBrowser.js'
 
 describe('open list reset and presentation', () => {
 	it('claims enabled options in base order and preserves desired list order', () => {
@@ -1397,6 +1403,48 @@ describe('native binding', () => {
 			fixture.element.reset()
 			expect(readNativeInput(fixture.host, 'name').value).toBe('A')
 			expect(fixture.element.getAttribute('aria-busy')).toBe('false')
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('returns each control without a field to its default on reset, and dispatches nothing for it', () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'name', control: 'text', default: 'A' }] },
+			`<form><input name="name"><input name="plain" value="p"><input value="unnamed">
+			<textarea name="note">n</textarea><input name="check" type="checkbox" checked>
+			<input name="pick" type="radio" value="1" checked><input name="pick" type="radio" value="2">
+			<input name="papers" type="file"><output name="total">1</output>
+			<select name="lane"><option>North</option><option selected>South</option></select>
+			<select name="days" multiple><option selected>Mon</option><option>Tue</option></select></form>`,
+		)
+		const events = createRecorder<readonly [string]>()
+		fixture.element.addEventListener('input', (event) => events.handler(event.type))
+		fixture.element.addEventListener('change', (event) => events.handler(event.type))
+		try {
+			const resting = readNativeState(fixture.element)
+			disturbNativeState(fixture.element)
+			expect(readNativeState(fixture.element)).not.toEqual(resting)
+			fixture.element.reset()
+			expect(readNativeState(fixture.element)).toEqual(resting)
+			expect(events.calls).toEqual([])
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('keeps an edit of a control without a field after a cancelled reset', () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'name', control: 'text', default: 'A' }] },
+			'<form><input name="name"><input name="plain" value="p"></form>',
+		)
+		try {
+			editNativeAnswer(fixture.host, 'plain', 'typed')
+			fixture.element.addEventListener('reset', (event) => event.preventDefault(), {
+				capture: true,
+			})
+			fixture.element.reset()
+			expect(readNativeState(fixture.element)).toEqual(['A', 'typed'])
 		} finally {
 			fixture.destroy()
 		}
