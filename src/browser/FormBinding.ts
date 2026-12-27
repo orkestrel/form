@@ -1094,6 +1094,15 @@ export class FormBinding implements FormBindingInterface {
 			}
 			this.#reading = true
 			try {
+				// Before the clear, so that a `clear` listener can write a control that shows its answers.
+				resetFormControls(
+					Array.from(this.#element.elements).filter(
+						(control) =>
+							!('name' in control) ||
+							typeof control.name !== 'string' ||
+							this.#document.field(control.name) === undefined,
+					),
+				)
 				this.#document.clear()
 				for (const [control, snapshot] of lists) {
 					if (this.#destroyed) return
@@ -1108,14 +1117,6 @@ export class FormBinding implements FormBindingInterface {
 					if (field !== undefined)
 						this.#document.fill(field.name, readFormControls(field, [control]))
 				}
-				resetFormControls(
-					Array.from(this.#element.elements).filter(
-						(control) =>
-							!('name' in control) ||
-							typeof control.name !== 'string' ||
-							this.#document.field(control.name) === undefined,
-					),
-				)
 			} finally {
 				this.#reading = false
 			}

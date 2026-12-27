@@ -1562,6 +1562,31 @@ describe('native binding', () => {
 		}
 	})
 
+	it('keeps what a clear listener writes into a control without a field', () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'size', control: 'number', default: 2 }] },
+			'<form><input name="size" type="number"><input name="every" type="checkbox"></form>',
+			{ size: 4 },
+		)
+		const every = readNativeInput(fixture.host, 'every')
+		const checks = createRecorder<readonly [boolean]>()
+		fixture.document.emitter.on('clear', () => {
+			checks.handler(every.checked)
+			every.checked = fixture.document.values.size === 4
+		})
+		try {
+			fixture.document.fill('size', 9)
+			every.checked = true
+			fixture.element.reset()
+			expect(fixture.document.values.size).toBe(4)
+			// The listener reads the authored default, and its own write stands after the reset.
+			expect(checks.calls).toEqual([[false]])
+			expect(every.checked).toBe(true)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
 	it('keeps an edit of a control without a field after a cancelled reset', () => {
 		const fixture = createNativeFormFixture(
 			{ fields: [{ name: 'name', control: 'text', default: 'A' }] },

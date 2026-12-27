@@ -1601,8 +1601,9 @@ A receipt consumed during a core prepare listener is never dispatched to persist
 alone persists, accepts, or aborts it. A duplicate submission raises the binding's `PENDING` domain
 error, creates no receipt, and leaves edits enabled. The form and submit actions carry `aria-busy`;
 their dimensions and enabled state stay native. A prevented submit or reset has no binding effect.
-An admitted reset calls the document's clear operation in place of the native reset, and returns each
-control without a field to the default its markup declares.
+An admitted reset replaces the native reset: it returns each control without a field to the default its
+markup declares, and then calls the document's clear operation. A `clear` listener can therefore write a
+control that shows the answers of other fields.
 List controls then restore their captured authored options and selection as described under
 [List fields](#list).
 
