@@ -13,6 +13,7 @@ import {
 	scanMatrix,
 	scanMatrixCases,
 	scanMatrixIdle,
+	scanMatrixSilent,
 	scanMatrixSpoken,
 	scanMatrixTransitions,
 	scanMatrixUnlisted,
@@ -29,6 +30,8 @@ import {
 	CORE_LIFECYCLE_STATES,
 	createCoreScenarioHarness,
 	FORM_MATRIX_SURFACES,
+	PRESENTATION_AXES,
+	PRESENTATION_SUBJECTS,
 } from './setup.js'
 import {
 	BINDING_TRANSITION_OPTIONS,
@@ -36,6 +39,7 @@ import {
 	FORM_MATRIX_SPOKEN,
 	PACKAGE_ROOT,
 	readFormMatrix,
+	readPresentationMatrix,
 	TLA_CASES,
 	TLA_DIRECTORY,
 } from './setupServer.js'
@@ -100,6 +104,47 @@ describe('form decision matrix', () => {
 
 	it('grounds every prose rationale concept in its checked condition columns', () => {
 		expect(scanMatrixSpoken(matrix, FORM_MATRIX_SPOKEN)).toStrictEqual([])
+	})
+})
+
+describe('presentation decision matrix', () => {
+	const matrix = readPresentationMatrix()
+
+	it('passes structural validation and static conflict checks', () => {
+		expect(scanMatrix(matrix)).toStrictEqual([])
+	})
+
+	it.for(Object.entries(PRESENTATION_AXES))(
+		'covers every value of the %s axis',
+		([axis, values]) => {
+			expect(scanMatrixUnlisted(matrix, axis, values)).toStrictEqual([])
+		},
+	)
+
+	it.for(['first', 'second', 'native', 'link'])('answers %s for every subject', (outcome) => {
+		expect(scanMatrixSilent(matrix, PRESENTATION_SUBJECTS, outcome, 'ruled')).toStrictEqual([])
+	})
+
+	it('exercises every active rule row across the driven subjects', () => {
+		expect(scanMatrixIdle(matrix, PRESENTATION_SUBJECTS, 'ruled')).toStrictEqual([])
+		expect(scanMatrixIdle(matrix, PRESENTATION_SUBJECTS, 'today')).toStrictEqual([])
+	})
+
+	it('catches a dropped row, a conflicting row, an unlisted value, and an unreached row', () => {
+		const dropped = dropMatrixRow(matrix, 'presentation-15')
+		const conflicted = appendMatrixConflict(matrix, 'presentation-15', 'first', 'stale')
+		const kept = PRESENTATION_SUBJECTS.filter((subject) => subject.pair !== 'removed')
+
+		expect(
+			scanMatrixSilent(dropped, PRESENTATION_SUBJECTS, 'first', 'ruled').length,
+		).toBeGreaterThan(0)
+		expect(scanMatrix(conflicted).some((finding) => finding.rule === 'conflict')).toBe(true)
+		expect(
+			scanMatrixUnlisted(matrix, 'pair', ['unlisted_pair']).map((finding) => finding.id),
+		).toStrictEqual(['unlisted_pair'])
+		expect(scanMatrixIdle(matrix, kept, 'ruled').map((finding) => finding.id)).toStrictEqual([
+			'presentation-36',
+		])
 	})
 })
 

@@ -1,4 +1,5 @@
 import { ValidationGate } from '../../setup.js'
+import type { FormControl } from '@src/browser'
 import type { FormSubmission } from '@src/core'
 import { createFormBinding, FormBindingError, isFormBindingError } from '@src/browser'
 import { createForm } from '@src/core'
@@ -409,6 +410,134 @@ describe('native binding', () => {
 			select.remove()
 			input.blur()
 			expect(fixture.document.touched.has('port')).toBe(false)
+		} finally {
+			binding.destroy()
+			fixture.destroy()
+		}
+	})
+
+	it('touches and focuses through a presentation only while the map holds its pair', () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'port', control: 'text', rule: { required: true } }] },
+			'<form><input name="port"></form><input data-presentation>',
+		)
+		fixture.binding.destroy()
+		const port = readNativeInput(fixture.host, 'port')
+		const presentation = requireValue(
+			fixture.host.querySelector<HTMLInputElement>('[data-presentation]'),
+		)
+		const presentations = new Map<FormControl, HTMLElement>()
+		const binding = createFormBinding(fixture.element, fixture.document, { presentations })
+		try {
+			presentation.focus()
+			presentation.blur()
+			expect(fixture.document.touched.has('port')).toBe(false)
+			presentations.set(port, presentation)
+			presentation.focus()
+			presentation.blur()
+			expect(fixture.document.touched.has('port')).toBe(true)
+			fixture.element.requestSubmit()
+			expect(document.activeElement).toBe(presentation)
+			presentations.delete(port)
+			fixture.document.clear()
+			presentation.blur()
+			expect(fixture.document.touched.has('port')).toBe(false)
+			fixture.element.requestSubmit()
+			expect(document.activeElement).toBe(port)
+		} finally {
+			binding.destroy()
+			fixture.destroy()
+		}
+	})
+
+	it('restores a presentation whose pair a write listener removes during the projection', () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'port', control: 'text', rule: { required: true } }] },
+			'<form><input name="port"><span aria-invalid="grammar">Port</span></form>',
+			{ port: 'Riga' },
+		)
+		fixture.binding.destroy()
+		const port = readNativeInput(fixture.host, 'port')
+		const presentation = requireValue(fixture.element.querySelector('span'))
+		const presentations = new Map([[port, presentation]])
+		const binding = createFormBinding(fixture.element, fixture.document, {
+			presentations,
+			on: { write: () => presentations.delete(port) },
+		})
+		try {
+			fixture.document.touch('port')
+			expect(presentation.hasAttribute('aria-invalid')).toBe(false)
+			fixture.document.fill('port', '')
+			expect(port.getAttribute('aria-invalid')).toBe('true')
+			expect(presentation.getAttribute('aria-invalid')).toBe('grammar')
+			expect(presentation.hasAttribute('aria-describedby')).toBe(false)
+		} finally {
+			binding.destroy()
+			fixture.destroy()
+		}
+	})
+
+	it('removes only its feedback token from attributes a page rewrote and reports the render', () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'port', control: 'text', rule: { required: true } }] },
+			'<form><input name="port"><span data-presentation>Port</span></form>',
+		)
+		fixture.binding.destroy()
+		const port = readNativeInput(fixture.host, 'port')
+		const presentation = requireValue(
+			fixture.element.querySelector<HTMLElement>('[data-presentation]'),
+		)
+		const presentations = new Map([[port, presentation]])
+		const renders = createRecorder<readonly []>()
+		const binding = createFormBinding(fixture.element, fixture.document, {
+			presentations,
+			on: { render: renders.handler },
+		})
+		try {
+			fixture.document.touch('port')
+			const token = requireValue(presentation.getAttribute('aria-describedby'))
+			presentation.setAttribute('aria-describedby', `${token} note`)
+			presentation.setAttribute('aria-invalid', 'spelling')
+			presentations.delete(port)
+			renders.clear()
+			binding.refresh()
+			expect(presentation.getAttribute('aria-describedby')).toBe('note')
+			expect(presentation.getAttribute('aria-invalid')).toBe('spelling')
+			expect(renders.count).toBe(1)
+			binding.refresh()
+			expect(renders.count).toBe(1)
+		} finally {
+			binding.destroy()
+			fixture.destroy()
+		}
+	})
+
+	it('keeps the bounds and answer of a range control that stops presenting another control', () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'port', control: 'text', rule: { required: true } },
+					{ name: 'load', control: 'number', rule: { maximum: 200 } },
+				],
+			},
+			'<form><input name="port"><input type="range" name="load"></form>',
+			{ load: 150 },
+		)
+		fixture.binding.destroy()
+		const port = readNativeInput(fixture.host, 'port')
+		const load = readNativeInput(fixture.host, 'load')
+		const presentations = new Map([[port, load]])
+		const writes = createRecorder<readonly [FormControl]>()
+		const binding = createFormBinding(fixture.element, fixture.document, { presentations })
+		try {
+			fixture.document.touch('port')
+			binding.emitter.on('write', writes.handler)
+			presentations.delete(port)
+			binding.refresh()
+			expect(load.max).toBe('200')
+			expect(load.value).toBe('150')
+			expect(load.hasAttribute('aria-describedby')).toBe(false)
+			expect(writes.count).toBe(0)
 		} finally {
 			binding.destroy()
 			fixture.destroy()

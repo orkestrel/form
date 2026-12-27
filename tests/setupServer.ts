@@ -63,6 +63,15 @@ export function readFormMatrix(): Matrix {
 	return readMatrix(FORM_MATRICES_DIRECTORY, 'form')
 }
 
+/**
+ * Reads and parses the `presentation` Markdown decision matrix.
+ *
+ * @returns The parsed `presentation` matrix.
+ */
+export function readPresentationMatrix(): Matrix {
+	return readMatrix(FORM_MATRICES_DIRECTORY, 'presentation')
+}
+
 /** Declares the bounded TLA-ts concurrency models verified by `tests/tree.test.ts`. */
 export const TLA_CASES: readonly TLACase[] = Object.freeze([
 	{

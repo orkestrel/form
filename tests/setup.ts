@@ -1,5 +1,6 @@
 import type { JSONValue } from '@orkestrel/contract'
 import type { MatrixCase, MatrixSubject, StateScenario } from '@orkestrel/test'
+import { buildMatrixSubjects } from '@orkestrel/test'
 import {
 	attempt,
 	isArray,
@@ -1021,6 +1022,20 @@ export const BROWSER_MATRIX_SUBJECTS: readonly MatrixSubject[] = Object.freeze(
 		),
 	),
 )
+
+/** Lists every condition column of `tests/fixtures/matrices/presentation.md` with its values. */
+export const PRESENTATION_AXES: Readonly<Record<string, readonly string[]>> = Object.freeze({
+	pair: Object.freeze(['unchanged', 'added', 'removed', 'replaced', 'swapped']),
+	control: Object.freeze(['stays', 'leaves', 'disabled', 'renamed']),
+	field: Object.freeze(['valid', 'refused']),
+	authored: Object.freeze(['bare', 'plain', 'loose']),
+	element: Object.freeze(['plain', 'control', 'external']),
+	destroy: Object.freeze(['never', 'before', 'undrained', 'after']),
+})
+
+/** Lists every subject of the presentation matrix, each driven against a real `FormBinding`. */
+export const PRESENTATION_SUBJECTS: readonly MatrixSubject[] =
+	buildMatrixSubjects(PRESENTATION_AXES)
 
 const CORE_SCENARIO_SCHEMA: FormSchema = Object.freeze({
 	fields: Object.freeze([

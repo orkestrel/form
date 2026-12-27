@@ -19,6 +19,8 @@ import {
 	MATRIX_FIELDS,
 	MATRIX_RULES,
 	MATRIX_VALUES,
+	PRESENTATION_AXES,
+	PRESENTATION_SUBJECTS,
 	RULE_APPLICABILITY,
 	STRING_FIELDS,
 	ValidationCounter,
@@ -409,6 +411,16 @@ describe('custom validator fixtures', () => {
 })
 
 describe('core matrix and scenario fixtures', () => {
+	it('builds one distinct presentation subject per combination of the axis values', () => {
+		const labels = PRESENTATION_SUBJECTS.map((subject) => Object.values(subject).join('/'))
+		const size = Object.values(PRESENTATION_AXES).reduce(
+			(total, values) => total * values.length,
+			1,
+		)
+		expect(new Set(labels).size).toBe(size)
+		expect(labels).toHaveLength(size)
+	})
+
 	it('drives CoreScenarioHarness and reads CoreLifecycleState accurately', () => {
 		const harness = createCoreScenarioHarness()
 		try {

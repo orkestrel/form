@@ -1,5 +1,5 @@
-// Traces: src/browser/FormBinding.ts:210-288
-// Traces: src/browser/FormBinding.ts:847-974
+// Traces: src/browser/FormBinding.ts:212-291
+// Traces: src/browser/FormBinding.ts:878-1005
 interface FormBindingPressState {
 	destroyed: boolean
 	pointerHeld: boolean

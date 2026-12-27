@@ -29,6 +29,7 @@ export class FormBinding implements FormBindingInterface {
 	readonly #observer: MutationObserver
 	readonly #listeners = new AbortController()
 	readonly #attributes = new Map<Element, Map<string, FormBindingAttribute>>()
+	readonly #presented = new Map<FormControl, HTMLElement>()
 	readonly #validity = new Map<FormControl, FormBindingValidity>()
 	readonly #feedback = new Map<string, HTMLElement>()
 	readonly #excluded = new Set<string>()
@@ -239,6 +240,7 @@ export class FormBinding implements FormBindingInterface {
 		}
 		this.#excluded.clear()
 		this.#feedback.clear()
+		this.#presented.clear()
 		this.#names.clear()
 		this.#readings.clear()
 		this.#lists.clear()
@@ -403,6 +405,11 @@ export class FormBinding implements FormBindingInterface {
 				}
 			}
 		}
+		// A `write` listener can change the map, and an ended element can present another control next.
+		for (const [control, presentation] of this.#presented) {
+			if (this.#options?.presentations?.get(control) !== presentation)
+				this.#releasePresentation(control)
+		}
 		for (const field of this.#document.schema.fields) {
 			if (this.#destroyed) return
 			const messages = [
@@ -439,6 +446,7 @@ export class FormBinding implements FormBindingInterface {
 					this.#description(control, feedback.id, visible && message !== '')
 				const presentation = this.#options?.presentations?.get(control)
 				if (presentation !== undefined) {
+					this.#presented.set(control, presentation)
 					this.#attribute(presentation, 'aria-invalid', visible && message !== '' ? 'true' : null)
 					if (feedback !== undefined)
 						this.#description(presentation, feedback.id, visible && message !== '')
@@ -690,15 +698,29 @@ export class FormBinding implements FormBindingInterface {
 	#restore(element: Element): void {
 		for (const name of this.#attributes.get(element)?.keys() ?? [])
 			this.#releaseAttribute(element, name)
-		const ids = new Set([...this.#feedback.values()].map((feedback) => feedback.id))
-		const description = element.getAttribute('aria-describedby')
-		if (description !== null) {
-			const tokens = description.split(/\s+/).filter((token) => token !== '' && !ids.has(token))
-			if (tokens.length === 0) element.removeAttribute('aria-describedby')
-			else if (tokens.join(' ') !== description)
-				element.setAttribute('aria-describedby', tokens.join(' '))
-		}
+		this.#removeTokens(element)
 		this.#attributes.delete(element)
+	}
+
+	// A page edit can fold a feedback ID into the authored value, which its release alone keeps.
+	#removeTokens(element: Element): void {
+		const ids = new Set([...this.#feedback.values()].map((feedback) => feedback.id))
+		const tokens = (element.getAttribute('aria-describedby') ?? '').split(/\s+/)
+		if (!tokens.some((token) => ids.has(token))) return
+		const kept = tokens.filter((token) => token !== '' && !ids.has(token))
+		if (kept.length === 0) element.removeAttribute('aria-describedby')
+		else element.setAttribute('aria-describedby', kept.join(' '))
+		this.#changed = true
+	}
+
+	#releasePresentation(control: FormControl): void {
+		const presentation = this.#presented.get(control)
+		if (presentation === undefined) return
+		// The element can itself be a bound control, whose other attributes are not this projection.
+		for (const name of ['aria-invalid', 'aria-describedby', 'id'])
+			this.#releaseAttribute(presentation, name)
+		this.#removeTokens(presentation)
+		this.#presented.delete(control)
 	}
 
 	#restoreValidity(control: FormControl): void {
@@ -723,8 +745,7 @@ export class FormBinding implements FormBindingInterface {
 					this.#lists.delete(control)
 					this.#resets.delete(control)
 				}
-				const presentation = this.#options?.presentations?.get(control)
-				if (presentation !== undefined) this.#restore(presentation)
+				this.#releasePresentation(control)
 				this.#restoreValidity(control)
 				this.#restore(control)
 				this.#names.delete(control)
@@ -751,8 +772,12 @@ export class FormBinding implements FormBindingInterface {
 	#paintSummary(errors: readonly FieldError[]): void {
 		const destination = this.#options?.summary
 		if (destination === undefined) return
+		const targets = errors.map((error) => this.#focusable(error.field))
+		for (const target of targets) {
+			if (target?.id === '') this.#attribute(target, 'id', this.#identify('form-control'))
+		}
 		const text = JSON.stringify(
-			errors.map((error) => [error.field, error.message, this.#focusable(error.field)?.id]),
+			errors.map((error, index) => [error.field, error.message, targets[index]?.id]),
 		)
 		if (text === this.#summaryText) return
 		this.#summaryText = text
@@ -761,13 +786,12 @@ export class FormBinding implements FormBindingInterface {
 		this.#summary = this.#element.ownerDocument.createElement('ul')
 		this.#summary.dataset.formSummary = ''
 		this.#summary.hidden = errors.length === 0
-		for (const error of errors) {
+		for (const [index, error] of errors.entries()) {
 			const entry = this.#element.ownerDocument.createElement('li')
-			const target = this.#focusable(error.field)
+			const target = targets[index]
 			const label = this.#document.field(error.field)?.label ?? error.field
 			if (target === undefined) entry.textContent = `${label}: ${error.message}`
 			else {
-				if (target.id === '') this.#attribute(target, 'id', this.#identify('form-control'))
 				const link = this.#element.ownerDocument.createElement('a')
 				link.href = `#${target.id}`
 				link.textContent = `${label}: ${error.message}`

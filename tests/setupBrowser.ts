@@ -1,4 +1,4 @@
-import type { FormBindingInterface } from '@src/browser'
+import type { FormBindingInterface, FormControl } from '@src/browser'
 import type {
 	FieldValue,
 	FormField,
@@ -237,6 +237,139 @@ export function disturbNativeState(element: HTMLFormElement): void {
 			control instanceof HTMLOutputElement
 		)
 			control.value = 'edited'
+	}
+}
+
+/** Holds the feedback attributes a page wrote on an element before a binding projects on it. */
+export interface AuthoredFeedback {
+	readonly invalid: string | null
+	readonly description: string | null
+}
+
+/** Maps each `authored` value of the presentation matrix to the attributes it writes. */
+export const AUTHORED_FEEDBACK: ReadonlyMap<string, AuthoredFeedback> = new Map([
+	['bare', { invalid: null, description: null }],
+	['plain', { invalid: 'grammar', description: 'hint' }],
+	['loose', { invalid: '', description: '  hint   other ' }],
+])
+
+const PRESENTATION_SCHEMA: FormSchema = Object.freeze({
+	fields: Object.freeze([
+		Object.freeze({ control: 'text', name: 'alpha' }),
+		Object.freeze({ control: 'text', name: 'beta' }),
+		Object.freeze({ control: 'text', name: 'port', rule: Object.freeze({ required: true }) }),
+		Object.freeze({ control: 'text', name: 'dock', rule: Object.freeze({ required: true }) }),
+		Object.freeze({ control: 'text', name: 'spare', rule: Object.freeze({ required: true }) }),
+	]),
+})
+
+/** Maps each `element` value of the presentation matrix to its markup inside and after the form. */
+const PRESENTATION_MARKUP: ReadonlyMap<string, readonly [string, string]> = new Map([
+	['plain', ['<b tabindex="-1" data-first>One</b><b tabindex="-1" data-second>Two</b>', '']],
+	['control', ['<input name="alpha" data-first><input name="beta" data-second>', '']],
+	['external', ['', '<input data-first><input data-second>']],
+])
+
+/**
+ * Reads what a binding left on an element that can present a control.
+ *
+ * @param host - The tree that holds the binding's feedback and summary.
+ * @param element - The element to read.
+ * @param authored - The attributes the page wrote on the element.
+ * @param field - The one field the element presents, or undefined for an element that presents none.
+ * @returns `authored`, `cleared`, `refused`, or `stale`, as the presentation matrix defines them.
+ */
+export function readPresentationFeedback(
+	host: ParentNode,
+	element: Element,
+	authored: AuthoredFeedback,
+	field?: string,
+): string {
+	const invalid = element.getAttribute('aria-invalid')
+	const description = element.getAttribute('aria-describedby')
+	// A binding keeps the ID it gave a summary target while that element still presents a field.
+	if (field === undefined && element.id !== '') return 'stale'
+	if (invalid === authored.invalid && description === authored.description) return 'authored'
+	const feedback = new Map(
+		Array.from(host.querySelectorAll('[data-form-feedback]'), (node) => [
+			node.id,
+			node.getAttribute('data-form-feedback'),
+		]),
+	)
+	const tokens = (description ?? '').split(/\s+/).filter((token) => token !== '')
+	const kept = (authored.description ?? '').split(/\s+/).filter((token) => token !== '')
+	const fields = tokens.filter((token) => feedback.has(token)).map((token) => feedback.get(token))
+	if (tokens.filter((token) => !feedback.has(token)).join(' ') !== kept.join(' ')) return 'stale'
+	if (invalid === null && fields.length === 0) return 'cleared'
+	return invalid === 'true' && fields.length === 1 && fields[0] === field ? 'refused' : 'stale'
+}
+
+/** Drives one real `FormBinding` through a presentation subject and returns what it observed. */
+export function drivePresentationCase(subject: MatrixSubject): MatrixCase {
+	const [inside, after] = requireValue(PRESENTATION_MARKUP.get(String(subject.element)))
+	const authored = requireValue(AUTHORED_FEEDBACK.get(String(subject.authored)))
+	const host = document.createElement('div')
+	host.innerHTML = `<form>${inside}<input name="port"><input name="dock"><div data-summary></div></form>${after}`
+	const element = requireValue(host.querySelector('form'))
+	const summary = requireValue(host.querySelector<HTMLElement>('[data-summary]'))
+	const first = requireValue(host.querySelector<HTMLElement>('[data-first]'))
+	const second = requireValue(host.querySelector<HTMLElement>('[data-second]'))
+	const port = readNativeInput(host, 'port')
+	const dock = readNativeInput(host, 'dock')
+	for (const node of [first, second, port]) {
+		if (authored.invalid !== null) node.setAttribute('aria-invalid', authored.invalid)
+		if (authored.description !== null) node.setAttribute('aria-describedby', authored.description)
+	}
+	const presentations = new Map<FormControl, HTMLElement>()
+	if (subject.pair !== 'added') presentations.set(port, first)
+	if (subject.pair === 'swapped') presentations.set(dock, second)
+	document.body.append(host)
+	const values = subject.field === 'valid' ? { port: 'Riga', dock: 'North', spare: 'South' } : {}
+	const model = createForm(PRESENTATION_SCHEMA, { values })
+	const binding = createFormBinding(element, model, { presentations, summary })
+	try {
+		// The last touch leaves the summary painted once, before the drain that would record its IDs.
+		for (const name of ['alpha', 'beta', 'dock', 'spare', 'port']) model.touch(name)
+		if (subject.destroy === 'before') binding.destroy()
+		if (subject.pair === 'added') presentations.set(port, first)
+		if (subject.pair === 'removed') presentations.delete(port)
+		if (subject.pair === 'replaced' || subject.pair === 'swapped') presentations.set(port, second)
+		if (subject.pair === 'swapped') presentations.set(dock, first)
+		if (subject.control === 'leaves') port.remove()
+		if (subject.control === 'disabled') port.disabled = true
+		if (subject.control === 'renamed') port.name = 'spare'
+		if (subject.destroy !== 'undrained') binding.refresh()
+		if (subject.destroy !== 'never') binding.destroy()
+		const name = binding.destroyed || subject.control === 'leaves' ? undefined : port.name
+		const mapped = subject.pair === 'unchanged' || subject.pair === 'added' ? name : undefined
+		const link = host.querySelector(`a[data-form-field="${port.name}"]`)
+		const target = Object.entries({ first, second, native: port }).find(
+			([, node]) => link?.getAttribute('href') === `#${node.id}`,
+		)
+		return {
+			label: Object.values(subject).join('/'),
+			subject,
+			observed: {
+				first: readPresentationFeedback(
+					host,
+					first,
+					authored,
+					subject.pair === 'swapped' && !binding.destroyed ? 'dock' : mapped,
+				),
+				second: readPresentationFeedback(
+					host,
+					second,
+					authored,
+					subject.pair === 'replaced' || subject.pair === 'swapped' ? name : undefined,
+				),
+				native: readPresentationFeedback(host, port, authored, name),
+				link: link === null ? 'absent' : (target?.[0] ?? 'dead'),
+			},
+		}
+	} finally {
+		binding.destroy()
+		model.destroy()
+		host.remove()
 	}
 }
 

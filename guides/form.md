@@ -1662,6 +1662,14 @@ It stops participating when the native control leaves the form. The presenting i
 does not become the native control's answer. A component still owns its selection, popup, focus
 forwarding, and native validation bubble behavior.
 
+The binding reads the map at each use, so you can set or remove a pair after construction. The
+change takes effect at the next projection: a document change, a native edit, a DOM change the
+binding observes, or a `refresh()` call. A change to the map alone starts no projection, so call
+`refresh()` after it. When a pair ends or names another element while its control stays in the form,
+that projection restores the previous element's authored `aria-invalid`, `aria-describedby`, and
+`id`. The replacing element, or the control itself, then takes the feedback, the summary link, and
+the submission focus.
+
 For a select presented by an input, pass the native select and the visible input when binding.
 
 ```ts
@@ -2217,7 +2225,8 @@ next change knows what it is reopening. `Layer` names who owns the concept, and 
   population and file-name boundary; [`tests/src/browser/validators.test.ts`](../tests/src/browser/validators.test.ts)
   covers total native guards.
 - [`tests/src/browser/integration.test.ts`](../tests/src/browser/integration.test.ts) executes the
-  native guide example and a real keyboard/click editing and acknowledgement flow.
+  native guide example and a real keyboard/click editing and acknowledgement flow. It also drives
+  every subject of the `tests/fixtures/matrices/presentation.md` matrix against a real binding.
 
 - [`tests/guides.test.ts`](../tests/guides.test.ts) — the `## Surface` ↔ barrel bijection, the
   `FormInterface` ↔ `Form` method bijection, and the equality gate: every `Summary` cell against its

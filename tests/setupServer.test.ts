@@ -6,6 +6,7 @@ import {
 	FORM_MATRIX_SPOKEN,
 	PACKAGE_ROOT,
 	readFormMatrix,
+	readPresentationMatrix,
 	TLA_CASES,
 	TLA_DIRECTORY,
 	WORKSPACE_ROOT,
@@ -22,6 +23,13 @@ describe('server matrix helpers', () => {
 		expect(CORE_TRANSITION_OPTIONS.initial).toStrictEqual(['editing'])
 		expect(BINDING_TRANSITION_OPTIONS.initial).toStrictEqual(['bound'])
 		expect(FORM_MATRIX_SPOKEN.length).toBeGreaterThan(0)
+	})
+
+	it('reads the real presentation matrix', () => {
+		const matrix = readPresentationMatrix()
+
+		expect(matrix.scope).toBe('presentation')
+		expect(matrix.rows.length).toBeGreaterThan(0)
 	})
 
 	it('freezes TLA_CASES with one control per invariant', () => {

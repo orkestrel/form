@@ -11,11 +11,13 @@ import {
 import { describe, expect, it } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import formMatrixMarkdown from '../../fixtures/matrices/form.md?raw'
-import { BROWSER_MATRIX_SUBJECTS } from '../../setup.js'
+import presentationMatrixMarkdown from '../../fixtures/matrices/presentation.md?raw'
+import { BROWSER_MATRIX_SUBJECTS, PRESENTATION_SUBJECTS } from '../../setup.js'
 import {
 	buildBrowserStateScenarios,
 	collectBrowserMatrixCases,
 	createBrowserScenarioHarness,
+	drivePresentationCase,
 } from '../../setupBrowser.js'
 
 describe('browser integration', () => {
@@ -100,5 +102,13 @@ describe('browser integration', () => {
 		expect(distinct.length).toBe(cases.length)
 		expect(scanMatrixCases(matrix, distinct, 'ruled')).toStrictEqual([])
 		expect(scanMatrixCases(matrix, distinct, 'today')).toStrictEqual([])
+	})
+
+	it('matches every observed presentation change against the presentation matrix', () => {
+		const matrix = parseMatrix('presentation', presentationMatrixMarkdown)
+		const cases = PRESENTATION_SUBJECTS.map((subject) => drivePresentationCase(subject))
+
+		expect(scanMatrixCases(matrix, cases, 'ruled')).toStrictEqual([])
+		expect(scanMatrixCases(matrix, cases, 'today')).toStrictEqual([])
 	})
 })

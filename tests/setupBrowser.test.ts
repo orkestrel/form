@@ -1,14 +1,62 @@
+import { requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
+	AUTHORED_FEEDBACK,
 	BrowserScenarioHarness,
 	buildBrowserStateScenarios,
 	collectBrowserMatrixCases,
 	createBrowserScenarioHarness,
 	createNativeFormFixture,
 	driveBrowserMatrixCase,
+	drivePresentationCase,
 	editNativeAnswer,
 	readNativeInput,
+	readPresentationFeedback,
 } from './setupBrowser.js'
+
+describe('presentation fixtures', () => {
+	it('reads authored, cleared, refused, and stale feedback apart', () => {
+		const host = document.createElement('div')
+		host.innerHTML = '<b></b><i data-form-feedback="port" id="port-feedback"></i>'
+		const element = requireValue(host.querySelector('b'))
+		const authored = requireValue(AUTHORED_FEEDBACK.get('plain'))
+		element.setAttribute('aria-invalid', 'grammar')
+		element.setAttribute('aria-describedby', 'hint')
+		expect(readPresentationFeedback(host, element, authored)).toBe('authored')
+		element.id = 'left-over'
+		expect(readPresentationFeedback(host, element, authored)).toBe('stale')
+		expect(readPresentationFeedback(host, element, authored, 'port')).toBe('authored')
+		element.setAttribute('aria-invalid', 'true')
+		element.setAttribute('aria-describedby', 'hint port-feedback')
+		expect(readPresentationFeedback(host, element, authored, 'port')).toBe('refused')
+		expect(readPresentationFeedback(host, element, authored, 'dock')).toBe('stale')
+		element.removeAttribute('aria-invalid')
+		expect(readPresentationFeedback(host, element, authored, 'port')).toBe('stale')
+		element.setAttribute('aria-describedby', 'hint')
+		expect(readPresentationFeedback(host, element, authored, 'port')).toBe('cleared')
+		element.setAttribute('aria-describedby', 'other')
+		expect(readPresentationFeedback(host, element, authored, 'port')).toBe('stale')
+	})
+
+	it('drives one presentation subject and releases its host', () => {
+		const before = document.body.childElementCount
+		const observed = drivePresentationCase({
+			pair: 'unchanged',
+			control: 'stays',
+			field: 'refused',
+			authored: 'plain',
+			element: 'external',
+			destroy: 'never',
+		})
+		expect(observed.observed).toStrictEqual({
+			first: 'refused',
+			second: 'authored',
+			native: 'refused',
+			link: 'first',
+		})
+		expect(document.body.childElementCount).toBe(before)
+	})
+})
 
 describe('native form fixtures', () => {
 	it('builds attached native controls, edits them, and releases its resources', () => {

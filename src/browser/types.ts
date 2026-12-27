@@ -20,7 +20,12 @@ export type FormBindingEventMap = {
 export interface FormBindingOptions {
 	readonly feedback?: ReadonlyMap<string, HTMLElement>
 	readonly summary?: HTMLElement
-	/** Maps native controls to feedback and summary focus targets whose departure touches the field. */
+	/**
+	 * Maps native controls to feedback and summary focus targets whose departure touches the field.
+	 * The binding reads the map at each use, so a pair set or removed after construction takes effect
+	 * at the next projection, which restores the authored attributes of an element whose pair ended.
+	 * A change to the map alone starts no projection; call `refresh` to run one.
+	 */
 	readonly presentations?: ReadonlyMap<FormControl, HTMLElement>
 	/**
 	 * Defers blur touch until a same-form button's primary pointer press finishes. A release on the
