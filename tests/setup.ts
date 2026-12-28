@@ -1041,6 +1041,25 @@ export const PRESENTATION_AXES: Readonly<Record<string, readonly string[]>> = Ob
 export const PRESENTATION_SUBJECTS: readonly MatrixSubject[] =
 	buildMatrixSubjects(PRESENTATION_AXES)
 
+/** Lists every condition column of `tests/fixtures/matrices/refusal.md` with its values. */
+export const REFUSAL_AXES: Readonly<Record<string, readonly string[]>> = Object.freeze({
+	ending: Object.freeze(['abort', 'accept', 'clear', 'abandon', 'destroy', 'prepare', 'direct']),
+	focus: Object.freeze(['held', 'body', 'field', 'external']),
+	answer: Object.freeze(['reachable', 'reveal', 'unreachable', 'absent']),
+})
+
+/** Lists every driven subject of `tests/fixtures/matrices/refusal.md`. */
+export const REFUSAL_SUBJECTS: readonly MatrixSubject[] = Object.freeze([
+	...(['held', 'body', 'field', 'external'] as const).flatMap((focus) =>
+		(['reachable', 'reveal', 'unreachable', 'absent'] as const).map((answer) =>
+			Object.freeze({ ending: 'abort', focus, answer }),
+		),
+	),
+	...(['accept', 'clear', 'abandon', 'destroy', 'prepare', 'direct'] as const).map((ending) =>
+		Object.freeze({ ending, focus: 'held', answer: 'reachable' }),
+	),
+])
+
 /** Lists every condition column of `tests/fixtures/matrices/projection.md` with its values. */
 export const PROJECTION_AXES: Readonly<Record<string, readonly string[]>> = Object.freeze({
 	control: Object.freeze([

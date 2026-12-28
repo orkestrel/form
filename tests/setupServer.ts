@@ -108,4 +108,44 @@ export const TLA_CASES: readonly TLACase[] = Object.freeze([
 			},
 		],
 	},
+	{
+		name: 'refusal',
+		subjects: ['src/browser/FormBinding.ts'],
+		deadlock: false,
+		invariants: [
+			'neverTakesMovedFocus',
+			'noFocusAfterDestroy',
+			'noFocusDuringLaterPreparation',
+			'noFocusWithoutRulelessError',
+			'noFocusAfterClear',
+		],
+		states: 410,
+		controls: [
+			{
+				target: 'neverTakesMovedFocus',
+				from: "\tstate.refusalQueued = false\n\tif (state.focus === 'moved') return\n",
+				to: '\tstate.refusalQueued = false\n',
+			},
+			{
+				target: 'noFocusAfterDestroy',
+				from: "\tstate.destroyed = true\n\tstate.receipt = 'none'\n\tstate.refusalQueued = false",
+				to: "\tstate.destroyed = true\n\tstate.receipt = 'none'",
+			},
+			{
+				target: 'noFocusDuringLaterPreparation',
+				from: "\tstate.receipt = 'external'\n\tstate.refusalQueued = false",
+				to: "\tstate.receipt = 'external'",
+			},
+			{
+				target: 'noFocusWithoutRulelessError',
+				from: "\tif (state.error !== 'ruleless') return\n\tstate.focusAtMove = state.focus",
+				to: '\tstate.focusAtMove = state.focus',
+			},
+			{
+				target: 'noFocusAfterClear',
+				from: '\tstate.cleared = true\n\tstate.refusalQueued = false',
+				to: '\tstate.cleared = true',
+			},
+		],
+	},
 ])

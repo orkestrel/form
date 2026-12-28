@@ -1,5 +1,5 @@
 import type { EmitterInterface } from '@orkestrel/emitter'
-import type { FieldError, FieldValue, FormField, FormInterface } from '@src/core'
+import type { FieldError, FieldValue, FormField, FormInterface, FormSubmission } from '@src/core'
 import type {
 	FormBindingAttribute,
 	FormBindingEventMap,
@@ -40,11 +40,15 @@ export class FormBinding implements FormBindingInterface {
 	readonly #lists = new Map<HTMLSelectElement, HTMLSelectElement>()
 	readonly #resets = new Map<HTMLSelectElement, readonly string[]>()
 	readonly #deferred = new Set<string>()
+
 	readonly #refresh = this.#onState.bind(this)
 	readonly #fill = this.#onFill.bind(this)
 	readonly #disable = this.#onDisable.bind(this)
 	readonly #enable = this.#onEnable.bind(this)
 	readonly #clear = this.#onClear.bind(this)
+	readonly #prepare = this.#onPrepare.bind(this)
+	readonly #accept = this.#onAccept.bind(this)
+	readonly #abort = this.#onAbort.bind(this)
 	readonly #abandon = this.destroy.bind(this)
 	#controls: ReadonlyMap<string, readonly FormControl[]> = new Map()
 	#summary: HTMLUListElement | undefined
@@ -58,6 +62,10 @@ export class FormBinding implements FormBindingInterface {
 	#notified = false
 	#scheduled = false
 	#submitting = false
+	// The receipt this binding sent, and the element that held the focus as it left.
+	#receipt: FormSubmission | undefined
+	#anchor: Element | null = null
+	#epoch = 0
 	#pointer: number | undefined
 	#release: ReturnType<typeof setTimeout> | undefined
 	#click: MouseEvent | undefined
@@ -108,8 +116,11 @@ export class FormBinding implements FormBindingInterface {
 			document.emitter.on('disable', this.#disable)
 			document.emitter.on('enable', this.#enable)
 			document.emitter.on('clear', this.#clear)
+			document.emitter.on('prepare', this.#prepare)
+			document.emitter.on('accept', this.#accept)
+			document.emitter.on('abort', this.#abort)
 			document.emitter.on('abandon', this.#abandon)
-			for (const event of ['touch', 'validate', 'prepare', 'accept', 'abort', 'submit'] as const) {
+			for (const event of ['touch', 'validate', 'submit'] as const) {
 				document.emitter.on(event, this.#refresh)
 			}
 			this.refresh()
@@ -215,12 +226,16 @@ export class FormBinding implements FormBindingInterface {
 		this.#observer.disconnect()
 		this.#listeners.abort()
 		this.#clearPress()
+		this.#forget()
 		this.#document.emitter.off('fill', this.#fill)
 		this.#document.emitter.off('disable', this.#disable)
 		this.#document.emitter.off('enable', this.#enable)
 		this.#document.emitter.off('clear', this.#clear)
+		this.#document.emitter.off('prepare', this.#prepare)
+		this.#document.emitter.off('accept', this.#accept)
+		this.#document.emitter.off('abort', this.#abort)
 		this.#document.emitter.off('abandon', this.#abandon)
-		for (const event of ['touch', 'validate', 'prepare', 'accept', 'abort', 'submit'] as const) {
+		for (const event of ['touch', 'validate', 'submit'] as const) {
 			this.#document.emitter.off(event, this.#refresh)
 		}
 		for (const element of this.#attributes.keys()) this.#restore(element)
@@ -852,11 +867,34 @@ export class FormBinding implements FormBindingInterface {
 
 	#onClear(): void {
 		this.#clearPress()
+		this.#forget()
 		this.#logical.clear()
 		this.#excluded.clear()
 		this.#unreadable.clear()
 		for (const name of this.#document.disabled) this.#logical.add(name)
 		this.#onState()
+	}
+
+	#onPrepare(): void {
+		this.#epoch += 1
+		this.#forget()
+		this.#onState()
+	}
+
+	#onAccept(): void {
+		this.#forget()
+		this.#onState()
+	}
+
+	#onAbort(submission: FormSubmission): void {
+		// A page can invalidate a field before or after the abort of the same task.
+		if (this.#receipt === submission) queueMicrotask(() => this.#finishRefusal(submission))
+		this.#onState()
+	}
+
+	#forget(): void {
+		this.#receipt = undefined
+		this.#anchor = null
 	}
 
 	#onInput(event: Event): void {
@@ -1014,6 +1052,7 @@ export class FormBinding implements FormBindingInterface {
 			)
 			return
 		}
+		this.#epoch += 1
 		this.#submitting = true
 		try {
 			this.read()
@@ -1036,13 +1075,33 @@ export class FormBinding implements FormBindingInterface {
 			if (this.#destroyed) return
 			this.#drain()
 			if (result.success) {
-				if (!result.value.signal.aborted && this.#document.pending === result.value)
+				if (!result.value.signal.aborted && this.#document.pending === result.value) {
+					this.#receipt = result.value
+					this.#anchor = this.#element.ownerDocument.activeElement
 					this.#emitter.emit('submit', result.value, event.submitter ?? undefined)
+				}
 			} else this.#focusRefusal(result.error.map((error) => error.field))
 		} catch (error) {
 			this.#emitter.emit('error', error)
 		} finally {
 			this.#submitting = false
+		}
+	}
+
+	#finishRefusal(submission: FormSubmission): void {
+		if (this.#receipt !== submission) return
+		const anchor = this.#anchor
+		this.#forget()
+		const active = this.#element.ownerDocument.activeElement
+		if (active !== null && active !== this.#element.ownerDocument.body && active !== anchor) return
+		try {
+			this.#focusRefusal(
+				this.#document.errors
+					.filter((error) => error.rule === undefined)
+					.map((error) => error.field),
+			)
+		} catch (error) {
+			this.#emitter.emit('error', error)
 		}
 	}
 
@@ -1058,11 +1117,12 @@ export class FormBinding implements FormBindingInterface {
 		}
 		const reveal = this.#options?.reveal
 		if (reveal === undefined) return
+		const epoch = this.#epoch
 		for (const name of refused) {
-			if (this.#destroyed) return
+			if (this.#destroyed || this.#epoch !== epoch) return
 			if (this.#focusable(name) === undefined) {
 				reveal(name)
-				if (this.#destroyed) return
+				if (this.#destroyed || this.#epoch !== epoch) return
 				// The hook may mount, move, or show controls the mutation observer reports only later.
 				this.#drain()
 			}

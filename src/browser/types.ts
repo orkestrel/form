@@ -34,7 +34,8 @@ export interface FormBindingOptions {
 	 */
 	readonly defer?: boolean
 	/**
-	 * Brings a refused field into the document before submission focuses it. The binding calls it
+	 * Brings a refused field into the document before the binding focuses it, both after a submission
+	 * that fails its checks and after an abort that leaves a failure from outside. The binding calls it
 	 * synchronously with each refused field's name in order when no refused field has a focusable
 	 * control, and rediscovers controls after each call.
 	 */

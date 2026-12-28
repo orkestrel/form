@@ -1731,13 +1731,21 @@ including effects triggered by core changes, so a presentation adapter can apply
 
 ### Reveal a refused field
 
-An invalid submission focuses only a control a person can reach. A field whose control sits on
-another page, behind a search, or in a hidden pane has none. Supply `reveal` to bring that field
-into the document. A refused field a person can already reach takes focus first, and the hook does
-not run. When none is reachable, the binding calls the hook with each refused field's name in order,
-rediscovers controls after each call, and focuses the first field the hook made reachable. The hook
-returns nothing and the binding awaits nothing; a host whose reveal finishes later focuses the
-field itself. A throw reaches the binding's `error` event and focuses nothing.
+A refused submission or an aborted binding submission focuses only a control a person can reach. A
+field whose control sits on another page, behind a search, or in a hidden pane has none. Supply
+`reveal` to bring that field into the document. A refused field a person can already reach takes
+focus first, and the hook does not run. When none is reachable, the binding calls the hook with each
+refused field's name in order, rediscovers controls after each call, and focuses the first field the
+hook made reachable. The hook returns nothing and the binding awaits nothing; a host whose reveal
+finishes later focuses the field itself. A throw reaches the binding's `error` event and focuses
+nothing.
+
+A server can refuse a submission that passed its checks. Call `invalidate` for each refused field
+and `abort` the receipt in the same task, in either order. The binding then focuses the first of
+those fields, through the same search and the same `reveal` hook. It moves focus only while focus
+stands where it stood at the submission, on `body`, or nowhere, so a person who went on to another
+field stays there. An abort that leaves no error without a rule moves nothing, and so does an abort
+that an `accept`, a `clear`, an `abandon`, a `destroy`, or a later preparation overtakes.
 
 ```ts
 import { createFormBinding } from '@orkestrel/form/browser'

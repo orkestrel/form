@@ -1664,4 +1664,447 @@ describe('native binding', () => {
 			fixture.destroy()
 		}
 	})
+
+	it('focuses the first refused field in document order when invalidate runs before abort', async () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'first', control: 'text', rule: { required: true } },
+					{ name: 'second', control: 'text' },
+				],
+			},
+			'<form><input name="first"><input name="second"><button type="submit">Save</button></form>',
+			{ first: 'Ada', second: 'Grace' },
+		)
+		try {
+			const save = requireValue(fixture.element.querySelector('button'))
+			const second = readNativeInput(fixture.host, 'second')
+			save.focus()
+			fixture.element.requestSubmit(save)
+			const receipt = requireValue(fixture.document.pending)
+			fixture.document.fill('first', undefined)
+			expect(fixture.document.invalidate('second', 'Server refused second', receipt)).toBe(true)
+			expect(fixture.document.abort(receipt)).toBe(true)
+			await Promise.resolve()
+			expect(document.activeElement).toBe(second)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('focuses the first refused field in document order when abort runs before invalidate in one task', async () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'first', control: 'text' },
+					{ name: 'second', control: 'text' },
+				],
+			},
+			'<form><input name="first"><input name="second"><button type="submit">Save</button></form>',
+			{ first: 'Ada', second: 'Grace' },
+		)
+		try {
+			const save = requireValue(fixture.element.querySelector('button'))
+			const second = readNativeInput(fixture.host, 'second')
+			save.focus()
+			fixture.element.requestSubmit(save)
+			const receipt = requireValue(fixture.document.pending)
+			expect(fixture.document.abort(receipt)).toBe(true)
+			expect(fixture.document.invalidate('second', 'Second refused')).toBe(true)
+			expect(fixture.document.invalidate('first', 'First refused')).toBe(true)
+			await Promise.resolve()
+			expect(document.activeElement).toBe(second)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('focuses the refused field after disabling the submit button while saving', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'email', control: 'text', rule: { required: true } }] },
+			'<form><input name="email"><button type="submit">Save</button></form>',
+			{ email: 'ada@example.test' },
+		)
+		try {
+			const save = requireValue(fixture.element.querySelector('button'))
+			const email = readNativeInput(fixture.host, 'email')
+			save.focus()
+			fixture.element.requestSubmit(save)
+			const receipt = requireValue(fixture.document.pending)
+			save.disabled = true
+			expect(document.activeElement).toBe(save)
+			await expect.poll(() => document.activeElement).toBe(document.body)
+			expect(fixture.document.invalidate('email', 'Already registered', receipt)).toBe(true)
+			expect(fixture.document.abort(receipt)).toBe(true)
+			save.disabled = false
+			await Promise.resolve()
+			expect(document.activeElement).toBe(email)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('leaves focus untouched when focus moved to another field or outside the form before refusal', async () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'email', control: 'text', rule: { required: true } },
+					{ name: 'note', control: 'text' },
+				],
+			},
+			'<form><input name="email"><input name="note"><button type="submit">Save</button></form><button type="button" data-outside>Outside</button>',
+			{ email: 'ada@example.test', note: 'Draft' },
+		)
+		try {
+			const save = requireValue(fixture.element.querySelector('button'))
+			const note = readNativeInput(fixture.host, 'note')
+			const outside = requireValue(fixture.host.querySelector<HTMLButtonElement>('[data-outside]'))
+			save.focus()
+			fixture.element.requestSubmit(save)
+			const first = requireValue(fixture.document.pending)
+			note.focus()
+			expect(fixture.document.invalidate('email', 'Taken', first)).toBe(true)
+			expect(fixture.document.abort(first)).toBe(true)
+			await Promise.resolve()
+			expect(document.activeElement).toBe(note)
+
+			fixture.document.fill('email', 'grace@example.test')
+			save.focus()
+			fixture.element.requestSubmit(save)
+			const second = requireValue(fixture.document.pending)
+			outside.focus()
+			expect(fixture.document.invalidate('email', 'Taken', second)).toBe(true)
+			expect(fixture.document.abort(second)).toBe(true)
+			await Promise.resolve()
+			expect(document.activeElement).toBe(outside)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('focuses the refused field when a submit listener invalidates and aborts in the same task', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'email', control: 'text', rule: { required: true } }] },
+			'<form><input name="email"><button type="submit">Save</button></form>',
+			{ email: 'ada@example.test' },
+		)
+		try {
+			const save = requireValue(fixture.element.querySelector('button'))
+			const email = readNativeInput(fixture.host, 'email')
+			fixture.binding.emitter.once('submit', (receipt) => {
+				fixture.document.invalidate('email', 'Refused synchronously', receipt)
+				fixture.document.abort(receipt)
+			})
+			save.focus()
+			fixture.element.requestSubmit(save)
+			await Promise.resolve()
+			expect(document.activeElement).toBe(email)
+
+			fixture.document.fill('email', 'grace@example.test')
+			fixture.binding.emitter.once('submit', (receipt) => {
+				fixture.document.abort(receipt)
+				fixture.document.invalidate('email', 'Refused after abort')
+			})
+			save.focus()
+			fixture.element.requestSubmit(save)
+			await Promise.resolve()
+			expect(document.activeElement).toBe(email)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('reveals and focuses an unreachable field refused after submission', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'hidden', control: 'text', rule: { required: true } }] },
+			'<form><div hidden><input name="hidden"></div><button type="submit">Save</button></form>',
+			{ hidden: 'Ada' },
+		)
+		fixture.binding.destroy()
+		const reveals = createRecorder<readonly [string]>()
+		const pane = requireValue(fixture.element.querySelector('div'))
+		const save = requireValue(fixture.element.querySelector('button'))
+		const binding = createFormBinding(fixture.element, fixture.document, {
+			reveal: (name) => {
+				reveals.handler(name)
+				pane.hidden = false
+			},
+		})
+		try {
+			save.focus()
+			fixture.element.requestSubmit(save)
+			const receipt = requireValue(fixture.document.pending)
+			expect(fixture.document.invalidate('hidden', 'Server refused', receipt)).toBe(true)
+			expect(fixture.document.abort(receipt)).toBe(true)
+			await Promise.resolve()
+			expect(reveals.calls).toEqual([['hidden']])
+			expect(document.activeElement).toBe(readNativeInput(fixture.host, 'hidden'))
+		} finally {
+			binding.destroy()
+			fixture.destroy()
+		}
+	})
+
+	it('reports a throwing reveal hook after an aborted submission and leaves focus untouched', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'hidden', control: 'text', rule: { required: true } }] },
+			'<form><div hidden><input name="hidden"></div><button type="submit">Save</button></form>',
+			{ hidden: 'Ada' },
+		)
+		fixture.binding.destroy()
+		const errors = createRecorder<readonly [unknown]>()
+		const failure = new Error('Late reveal failed')
+		const save = requireValue(fixture.element.querySelector('button'))
+		const binding = createFormBinding(fixture.element, fixture.document, {
+			reveal: () => {
+				throw failure
+			},
+			on: { error: errors.handler },
+		})
+		try {
+			save.focus()
+			fixture.element.requestSubmit(save)
+			const receipt = requireValue(fixture.document.pending)
+			expect(fixture.document.invalidate('hidden', 'Server refused', receipt)).toBe(true)
+			expect(fixture.document.abort(receipt)).toBe(true)
+			await Promise.resolve()
+			expect(errors.calls).toEqual([[failure]])
+			expect(document.activeElement).toBe(save)
+		} finally {
+			binding.destroy()
+			fixture.destroy()
+		}
+	})
+
+	it('releases listeners and stops focusing when a post-refusal reveal hook destroys the binding', async () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'first', control: 'text' },
+					{ name: 'second', control: 'text' },
+				],
+			},
+			'<form><div hidden><input name="first"></div><div hidden><input name="second"></div><button type="submit">Save</button></form>',
+			{ first: 'Ada', second: 'Grace' },
+		)
+		fixture.binding.destroy()
+		const reveals = createRecorder<readonly [string]>()
+		const save = requireValue(fixture.element.querySelector('button'))
+		const binding = createFormBinding(fixture.element, fixture.document, {
+			reveal: (name) => {
+				reveals.handler(name)
+				binding.destroy()
+			},
+		})
+		try {
+			save.focus()
+			fixture.element.requestSubmit(save)
+			const receipt = requireValue(fixture.document.pending)
+			expect(fixture.document.invalidate('first', 'First refused', receipt)).toBe(true)
+			expect(fixture.document.invalidate('second', 'Second refused', receipt)).toBe(true)
+			expect(fixture.document.abort(receipt)).toBe(true)
+			await Promise.resolve()
+			expect(binding.destroyed).toBe(true)
+			expect(fixture.document.emitter.count()).toBe(0)
+			expect(reveals.calls).toEqual([['first']])
+			expect(document.activeElement).toBe(save)
+		} finally {
+			binding.destroy()
+			fixture.destroy()
+		}
+	})
+
+	it('stops focusing the earlier refusal and tracks the next receipt when reveal submits again', async () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'hidden', control: 'text', rule: { required: true } },
+					{ name: 'visible', control: 'text', rule: { required: true } },
+				],
+			},
+			'<form><div hidden><input name="hidden"></div><input name="visible"><button type="submit">Save</button></form>',
+			{ hidden: 'Old', visible: 'Ok' },
+		)
+		fixture.binding.destroy()
+		const pane = requireValue(fixture.element.querySelector('div'))
+		const save = requireValue(fixture.element.querySelector('button'))
+		const visible = readNativeInput(fixture.host, 'visible')
+		const binding = createFormBinding(fixture.element, fixture.document, {
+			reveal: () => {
+				pane.hidden = false
+				fixture.document.fill('hidden', 'Fixed')
+				fixture.element.requestSubmit(save)
+			},
+		})
+		try {
+			save.focus()
+			fixture.element.requestSubmit(save)
+			const first = requireValue(fixture.document.pending)
+			expect(fixture.document.invalidate('hidden', 'Server refused hidden', first)).toBe(true)
+			expect(fixture.document.abort(first)).toBe(true)
+			await Promise.resolve()
+			expect(document.activeElement).toBe(save)
+			const next = requireValue(fixture.document.pending)
+			expect(next).not.toBe(first)
+			expect(fixture.document.invalidate('visible', 'Server refused visible', next)).toBe(true)
+			expect(fixture.document.abort(next)).toBe(true)
+			await Promise.resolve()
+			expect(document.activeElement).toBe(visible)
+		} finally {
+			binding.destroy()
+			expect(fixture.document.emitter.count()).toBe(0)
+			fixture.destroy()
+		}
+	})
+
+	it('ignores an abort for a receipt prepared outside the binding', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'email', control: 'text', rule: { required: true } }] },
+			'<form><input name="email"><button type="submit">Save</button></form>',
+			{ email: 'ada@example.test' },
+		)
+		try {
+			const save = requireValue(fixture.element.querySelector('button'))
+			save.focus()
+			expect(fixture.document.prepare().success).toBe(true)
+			const receipt = requireValue(fixture.document.pending)
+			expect(fixture.document.invalidate('email', 'External refusal', receipt)).toBe(true)
+			expect(fixture.document.abort(receipt)).toBe(true)
+			await Promise.resolve()
+			expect(document.activeElement).toBe(save)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('moves nothing after accepting a binding submission', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'email', control: 'text', rule: { required: true } }] },
+			'<form><input name="email"><button type="submit">Save</button></form>',
+			{ email: 'ada@example.test' },
+		)
+		try {
+			const save = requireValue(fixture.element.querySelector('button'))
+			save.focus()
+			fixture.element.requestSubmit(save)
+			const accepted = requireValue(fixture.document.pending)
+			expect(fixture.document.accept(accepted)).toBe(true)
+			expect(fixture.document.invalidate('email', 'Later refusal')).toBe(true)
+			await Promise.resolve()
+			expect(document.activeElement).toBe(save)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('moves nothing when clear aborts a pending submission and leaves a ruleless error', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'email', control: 'text', rule: { required: true } }] },
+			'<form><input name="email"><button type="submit">Save</button></form>',
+			{ email: 'ada@example.test' },
+		)
+		try {
+			const save = requireValue(fixture.element.querySelector('button'))
+			save.focus()
+			fixture.element.requestSubmit(save)
+			fixture.document.clear()
+			expect(fixture.document.invalidate('email', 'Post-clear refusal')).toBe(true)
+			await Promise.resolve()
+			expect(document.activeElement).toBe(save)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('moves nothing when a later preparation supersedes an aborted submission in the same task', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'email', control: 'text', rule: { required: true } }] },
+			'<form><input name="email"><button type="submit">Save</button></form>',
+			{ email: 'ada@example.test' },
+		)
+		try {
+			const save = requireValue(fixture.element.querySelector('button'))
+			save.focus()
+			fixture.element.requestSubmit(save)
+			const superseded = requireValue(fixture.document.pending)
+			expect(fixture.document.invalidate('email', 'Superseded refusal', superseded)).toBe(true)
+			expect(fixture.document.abort(superseded)).toBe(true)
+			fixture.document.fill('email', 'linus@example.test')
+			expect(fixture.document.prepare().success).toBe(true)
+			const pending = requireValue(fixture.document.pending)
+			expect(fixture.document.invalidate('email', 'Pending refusal', pending)).toBe(true)
+			await Promise.resolve()
+			expect(document.activeElement).toBe(save)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('moves nothing when an abort leaves no error without a rule', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'email', control: 'text', rule: { required: true } }] },
+			'<form><input name="email"><button type="submit">Save</button></form>',
+			{ email: 'ada@example.test' },
+		)
+		try {
+			const save = requireValue(fixture.element.querySelector('button'))
+			save.focus()
+			fixture.element.requestSubmit(save)
+			const ruleOnly = requireValue(fixture.document.pending)
+			fixture.document.fill('email', undefined)
+			expect(fixture.document.abort(ruleOnly)).toBe(true)
+			await Promise.resolve()
+			expect(document.activeElement).toBe(save)
+
+			fixture.document.fill('email', 'ada@example.test')
+			save.focus()
+			fixture.element.requestSubmit(save)
+			const clean = requireValue(fixture.document.pending)
+			expect(fixture.document.abort(clean)).toBe(true)
+			await Promise.resolve()
+			expect(document.activeElement).toBe(save)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('moves nothing when the binding or document is destroyed before the refusal microtask runs', async () => {
+		const destroyed = createNativeFormFixture(
+			{ fields: [{ name: 'email', control: 'text', rule: { required: true } }] },
+			'<form><input name="email"><button type="submit">Save</button></form>',
+			{ email: 'ada@example.test' },
+		)
+		try {
+			const save = requireValue(destroyed.element.querySelector('button'))
+			save.focus()
+			destroyed.element.requestSubmit(save)
+			const receipt = requireValue(destroyed.document.pending)
+			expect(destroyed.document.invalidate('email', 'Destroyed refusal', receipt)).toBe(true)
+			expect(destroyed.document.abort(receipt)).toBe(true)
+			destroyed.binding.destroy()
+			await Promise.resolve()
+			expect(document.activeElement).toBe(save)
+		} finally {
+			destroyed.destroy()
+		}
+
+		const abandoned = createNativeFormFixture(
+			{ fields: [{ name: 'email', control: 'text', rule: { required: true } }] },
+			'<form><input name="email"><button type="submit">Save</button></form>',
+			{ email: 'ada@example.test' },
+		)
+		try {
+			const save = requireValue(abandoned.element.querySelector('button'))
+			save.focus()
+			abandoned.element.requestSubmit(save)
+			const receipt = requireValue(abandoned.document.pending)
+			expect(abandoned.document.invalidate('email', 'Abandoned refusal', receipt)).toBe(true)
+			abandoned.document.destroy()
+			await Promise.resolve()
+			expect(abandoned.binding.destroyed).toBe(true)
+			expect(document.activeElement).toBe(save)
+		} finally {
+			abandoned.destroy()
+		}
+	})
 })

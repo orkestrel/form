@@ -36,7 +36,7 @@ describe('server matrix helpers', () => {
 		expect(Object.isFrozen(TLA_CASES)).toBe(true)
 		expect(PACKAGE_ROOT.length).toBeGreaterThan(0)
 		expect(TLA_DIRECTORY.endsWith('tla')).toBe(true)
-		expect(TLA_CASES.map((entry) => entry.name)).toStrictEqual(['formBindingPress'])
+		expect(TLA_CASES.map((entry) => entry.name)).toStrictEqual(['formBindingPress', 'refusal'])
 		for (const entry of TLA_CASES) {
 			expect(entry.controls.map((control) => control.target)).toStrictEqual([...entry.invariants])
 		}

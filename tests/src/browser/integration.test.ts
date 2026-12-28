@@ -1,3 +1,4 @@
+import type { MatrixCase } from '@orkestrel/test'
 import { createFormBinding, readForm } from '@src/browser'
 import { createForm } from '@src/core'
 import {
@@ -20,11 +21,14 @@ import { userEvent } from 'vitest/browser'
 import formMatrixMarkdown from '../../fixtures/matrices/form.md?raw'
 import presentationMatrixMarkdown from '../../fixtures/matrices/presentation.md?raw'
 import projectionMatrixMarkdown from '../../fixtures/matrices/projection.md?raw'
+import refusalMatrixMarkdown from '../../fixtures/matrices/refusal.md?raw'
 import {
 	BROWSER_MATRIX_SUBJECTS,
 	PRESENTATION_SUBJECTS,
 	PROJECTION_AXES,
 	PROJECTION_SUBJECTS,
+	REFUSAL_AXES,
+	REFUSAL_SUBJECTS,
 	validateViewName,
 } from '../../setup.js'
 import {
@@ -266,5 +270,193 @@ describe('projection decision matrix', () => {
 		expect(
 			scanMatrixIdle(matrix, withoutMonth, 'ruled').map((finding) => finding.id),
 		).toStrictEqual(['projection-1'])
+	})
+})
+
+describe('refusal decision matrix', () => {
+	const matrix = parseMatrix('refusal', refusalMatrixMarkdown)
+
+	it('passes structural validation, axis coverage, silence, idle checks, and real browser parity', async () => {
+		expect(scanMatrix(matrix)).toStrictEqual([])
+		for (const [axis, values] of Object.entries(REFUSAL_AXES)) {
+			expect(scanMatrixUnlisted(matrix, axis, values)).toStrictEqual([])
+		}
+		for (const outcome of ['target', 'revealed']) {
+			expect(scanMatrixSilent(matrix, REFUSAL_SUBJECTS, outcome, 'ruled')).toStrictEqual([])
+		}
+		expect(scanMatrixIdle(matrix, REFUSAL_SUBJECTS, 'ruled')).toStrictEqual([])
+		expect(scanMatrixIdle(matrix, REFUSAL_SUBJECTS, 'today')).toStrictEqual([])
+
+		const cases: MatrixCase[] = []
+		for (const subject of REFUSAL_SUBJECTS) {
+			const fixture = createMarkupForm(
+				'<form><input name="reachable"><div hidden data-reveal><input name="behind"></div><div hidden data-unreachable><input name="unreachable"></div><input name="other"><button type="submit">Save</button></form><button type="button" data-outside>Outside</button>',
+			)
+			const model = createForm(
+				{
+					fields: [
+						{ control: 'text', name: 'reachable', rule: { required: true } },
+						{ control: 'text', name: 'behind' },
+						{ control: 'text', name: 'unreachable' },
+						{ control: 'text', name: 'other' },
+					],
+				},
+				{ values: { reachable: 'Ada', behind: 'Grace', unreachable: 'Linus', other: 'Note' } },
+			)
+			const reveals = createRecorder<readonly [string]>()
+			const revealPane = requireValue(fixture.element.querySelector<HTMLElement>('[data-reveal]'))
+			const binding = createFormBinding(fixture.element, model, {
+				reveal: (name) => {
+					reveals.handler(name)
+					if (name === 'behind') revealPane.hidden = false
+				},
+			})
+			try {
+				const save = requireValue(
+					fixture.element.querySelector<HTMLButtonElement>('button[type="submit"]'),
+				)
+				const reachable = readNativeInput(fixture.host, 'reachable')
+				const behind = readNativeInput(fixture.host, 'behind')
+				const other = readNativeInput(fixture.host, 'other')
+				const outside = requireValue(
+					fixture.host.querySelector<HTMLButtonElement>('[data-outside]'),
+				)
+				save.focus()
+				new Map<string, () => void>([
+					['abort', () => fixture.element.requestSubmit(save)],
+					['accept', () => fixture.element.requestSubmit(save)],
+					['clear', () => fixture.element.requestSubmit(save)],
+					['abandon', () => fixture.element.requestSubmit(save)],
+					['destroy', () => fixture.element.requestSubmit(save)],
+					['prepare', () => fixture.element.requestSubmit(save)],
+					[
+						'direct',
+						() => {
+							model.prepare()
+						},
+					],
+				]).get(String(subject.ending))?.()
+				const receipt = requireValue(model.pending)
+				new Map<string, () => void>([
+					['held', () => undefined],
+					['body', () => save.blur()],
+					['field', () => other.focus()],
+					['external', () => outside.focus()],
+				]).get(String(subject.focus))?.()
+				const before = document.activeElement
+				new Map<string, () => void>([
+					[
+						'abort',
+						() => {
+							new Map<string, () => void>([
+								[
+									'reachable',
+									() => {
+										model.invalidate('reachable', 'Refused', receipt)
+									},
+								],
+								[
+									'reveal',
+									() => {
+										model.invalidate('behind', 'Refused', receipt)
+									},
+								],
+								[
+									'unreachable',
+									() => {
+										model.invalidate('unreachable', 'Refused', receipt)
+									},
+								],
+								['absent', () => model.fill('reachable', undefined)],
+							]).get(String(subject.answer))?.()
+							model.abort(receipt)
+						},
+					],
+					[
+						'accept',
+						() => {
+							model.accept(receipt)
+							model.invalidate('reachable', 'Later refusal')
+						},
+					],
+					[
+						'clear',
+						() => {
+							model.clear()
+							model.invalidate('reachable', 'Post-clear refusal')
+						},
+					],
+					[
+						'abandon',
+						() => {
+							model.invalidate('reachable', 'Abandoned refusal', receipt)
+							model.destroy()
+						},
+					],
+					[
+						'destroy',
+						() => {
+							model.invalidate('reachable', 'Destroyed refusal', receipt)
+							model.abort(receipt)
+							binding.destroy()
+						},
+					],
+					[
+						'prepare',
+						() => {
+							model.invalidate('reachable', 'Earlier refusal', receipt)
+							model.abort(receipt)
+							model.fill('reachable', 'Next')
+							model.prepare()
+							model.invalidate('reachable', 'Pending refusal', requireValue(model.pending))
+						},
+					],
+					[
+						'direct',
+						() => {
+							model.invalidate('reachable', 'External refusal', receipt)
+							model.abort(receipt)
+						},
+					],
+				]).get(String(subject.ending))?.()
+				await Promise.resolve()
+				const expectedTarget = subject.answer === 'reveal' ? behind : reachable
+				const target =
+					document.activeElement === expectedTarget
+						? 'refused'
+						: document.activeElement === before
+							? 'kept'
+							: 'other'
+				cases.push({
+					label: Object.values(subject).join('/'),
+					subject,
+					observed: { target, revealed: reveals.count > 0 ? 'yes' : 'no' },
+				})
+			} finally {
+				binding.destroy()
+				model.destroy()
+				fixture.destroy()
+			}
+		}
+
+		const distinct = filterMatrixDistinct(cases)
+		expect(distinct.length).toBe(cases.length)
+		expect(scanMatrixCases(matrix, distinct, 'ruled')).toStrictEqual([])
+		expect(scanMatrixCases(matrix, distinct, 'today')).toStrictEqual([])
+	})
+
+	it('catches a dropped row, a conflicting row, an unlisted axis value, and an unreached row', () => {
+		const dropped = dropMatrixRow(matrix, 'refusal-1')
+		const conflicted = appendMatrixConflict(matrix, 'refusal-1', 'target', 'kept')
+		const withoutDirect = REFUSAL_SUBJECTS.filter((subject) => subject.ending !== 'direct')
+
+		expect(scanMatrixSilent(dropped, REFUSAL_SUBJECTS, 'target', 'ruled').length).toBeGreaterThan(0)
+		expect(scanMatrix(conflicted).some((finding) => finding.rule === 'conflict')).toBe(true)
+		expect(
+			scanMatrixUnlisted(matrix, 'ending', ['unlisted_ending']).map((finding) => finding.id),
+		).toStrictEqual(['unlisted_ending'])
+		expect(
+			scanMatrixIdle(matrix, withoutDirect, 'ruled').map((finding) => finding.id),
+		).toStrictEqual(['refusal-22'])
 	})
 })
