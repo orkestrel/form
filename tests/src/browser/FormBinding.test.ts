@@ -1,9 +1,10 @@
 import { ValidationGate } from '../../setup.js'
 import type { FormControl } from '@src/browser'
-import type { FormSubmission } from '@src/core'
+import type { FieldRule, FormSubmission } from '@src/core'
 import type { NativeFormFixture } from '../../setupBrowser.js'
 import { createFormBinding, FormBindingError, isFormBindingError } from '@src/browser'
 import { createForm } from '@src/core'
+import { isArray } from '@orkestrel/contract'
 import { createRecorder, requireValue, waitForDelay } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -1236,6 +1237,58 @@ describe('native binding', () => {
 		}
 	})
 
+	it.each<readonly [name: string, act: (select: HTMLSelectElement) => void]>([
+		[
+			'sorts the list in one call',
+			(select) => {
+				select.append(...[...select.options].sort((a, b) => a.text.localeCompare(b.text)))
+			},
+		],
+		[
+			'moves the options of the list one at a time',
+			(select) => {
+				for (const option of [...select.options].reverse()) select.append(option)
+			},
+		],
+		[
+			'replaces the list by its own options and one more',
+			(select) => select.replaceChildren(...select.options, new Option('tromso')),
+		],
+		[
+			'moves the options of the list into a group',
+			(select) => {
+				const group = document.createElement('optgroup')
+				group.append(...select.options)
+				select.append(group)
+			},
+		],
+	])('answers a select, with and without an answer, when a page %s', async (_name, act) => {
+		const list =
+			'<option>riga</option><option>oslo</option><option>bergen</option><option>aarhus</option>'
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'from', control: 'select', open: true, choices: [], default: 'bergen' },
+					{ name: 'to', control: 'select', open: true, choices: [] },
+					{ name: 'note', control: 'text' },
+				],
+			},
+			`<form><select name="from">${list}</select><select name="to">${list}</select><input name="note"></form>`,
+		)
+		try {
+			const lists = [...fixture.element.querySelectorAll('select')]
+			const [from, to] = lists
+			for (const select of lists) act(select)
+			await waitForDelay()
+			expect([from?.value, to?.selectedIndex]).toEqual(['bergen', -1])
+			await userEvent.click(readNativeInput(fixture.host, 'note'))
+			await userEvent.keyboard('Quay')
+			expect(fixture.document.values).toEqual({ from: 'bergen', to: undefined, note: 'Quay' })
+		} finally {
+			fixture.destroy()
+		}
+	})
+
 	it('keeps a pick beside an earlier option that a page listener removes', async () => {
 		const fixture = createNativeFormFixture(
 			{ fields: [{ name: 'plan', control: 'select', open: true, choices: [] }] },
@@ -1780,9 +1833,12 @@ describe('native binding', () => {
 		}
 	})
 
-	it('drops the rule of the schema that asks for a file when a read refuses the pick', async () => {
+	it.each<readonly [name: string, rule: FieldRule]>([
+		['minimum', { minimum: 1 }],
+		['custom', { custom: (value) => (isArray(value) && value.length > 0) || 'Attach a photo' }],
+	])('drops the %s rule that asks for a file when a read refuses the pick', async (_name, rule) => {
 		const fixture = createNativeFormFixture(
-			{ fields: [{ name: 'files', control: 'file', multiple: true, rule: { minimum: 1 } }] },
+			{ fields: [{ name: 'files', control: 'file', multiple: true, rule }] },
 			'<form><input type="file" name="files" multiple></form>',
 		)
 		try {

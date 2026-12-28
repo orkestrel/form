@@ -87,7 +87,7 @@ export class FormBinding implements FormBindingInterface {
 		this.#document = document
 		this.#options = options
 		this.#emitter = new Emitter<FormBindingEventMap>(options)
-		this.#observer = new MutationObserver(() => this.#onDocument())
+		this.#observer = new MutationObserver((records) => this.#onMutation(records))
 		for (const name of document.disabled) this.#logical.add(name)
 		try {
 			this.#controls = this.#discover()
@@ -421,11 +421,14 @@ export class FormBinding implements FormBindingInterface {
 			'aria-busy',
 			this.#document.pending === undefined ? 'false' : 'true',
 		)
-		// A rule judges the answer, which an unreadable field does not show.
-		const errors = this.#document.errors.filter(
-			(error) => error.rule === undefined || !this.#unreadable.has(error.field),
-		)
 		const values = this.#document.values
+		// A rule judges the answer, which a refused pick does not show.
+		const errors = this.#document.errors.filter((error) => {
+			const name = error.field
+			if (!this.#unreadable.has(name)) return true
+			const rule = this.#document.schema.fields.find((field) => field.name === name)?.rule
+			return error.rule === undefined && rule?.custom?.(values[name], values) !== error.message
+		})
 		for (const field of this.#document.schema.fields) {
 			if (this.#destroyed) return
 			const group = this.#controls.get(field.name) ?? []
@@ -906,6 +909,20 @@ export class FormBinding implements FormBindingInterface {
 					!['hidden', 'collapse'].includes(getComputedStyle(control).visibility) &&
 					!(control instanceof HTMLInputElement && control.type === 'hidden'),
 			)
+	}
+
+	// The browser picks an option by itself while a page moves the options of a list, so the list takes
+	// the document's answer.
+	#onMutation(records: readonly MutationRecord[]): void {
+		for (const { target, removedNodes } of records) {
+			const select = target instanceof Element ? target.closest('select') : null
+			if (
+				select?.type === 'select-one' &&
+				Array.from(removedNodes).some((node) => select.contains(node))
+			)
+				this.#states.delete(select)
+		}
+		this.#onDocument()
 	}
 
 	#onDocument(): void {
