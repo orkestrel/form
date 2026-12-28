@@ -38,10 +38,13 @@ import {
 import {
 	buildBrowserStateScenarios,
 	collectBrowserMatrixCases,
+	collectEditCases,
 	collectProjectionCases,
 	createBrowserScenarioHarness,
 	createMarkupForm,
 	drivePresentationCase,
+	EDIT_AXES,
+	EDIT_SUBJECTS,
 	readNativeInput,
 } from '../../setupBrowser.js'
 
@@ -249,8 +252,9 @@ describe('projection decision matrix', () => {
 		for (const outcome of ['result', 'field', 'required', 'answer', 'bound']) {
 			expect(scanMatrixSilent(matrix, PROJECTION_SUBJECTS, outcome, 'ruled')).toStrictEqual([])
 		}
-		expect(scanMatrixIdle(matrix, PROJECTION_SUBJECTS, 'ruled')).toStrictEqual([])
-		expect(scanMatrixIdle(matrix, PROJECTION_SUBJECTS, 'today')).toStrictEqual([])
+		const subjects = [...PROJECTION_SUBJECTS, ...EDIT_SUBJECTS]
+		expect(scanMatrixIdle(matrix, subjects, 'ruled')).toStrictEqual([])
+		expect(scanMatrixIdle(matrix, subjects, 'today')).toStrictEqual([])
 
 		const cases = await collectProjectionCases(PROJECTION_SUBJECTS)
 		const distinct = filterMatrixDistinct(cases)
@@ -259,10 +263,29 @@ describe('projection decision matrix', () => {
 		expect(scanMatrixCases(matrix, distinct, 'today')).toStrictEqual([])
 	})
 
+	it(
+		'matches every edit that a page change overtakes against its unread edit row',
+		{ timeout: 60_000 },
+		async () => {
+			for (const [axis, values] of Object.entries(EDIT_AXES)) {
+				expect(scanMatrixUnlisted(matrix, axis, values)).toStrictEqual([])
+			}
+			expect(scanMatrixSilent(matrix, EDIT_SUBJECTS, 'stands', 'ruled')).toStrictEqual([])
+
+			const cases = await collectEditCases(EDIT_SUBJECTS)
+			const distinct = filterMatrixDistinct(cases)
+			expect(distinct.length).toBe(cases.length)
+			expect(scanMatrixCases(matrix, distinct, 'ruled')).toStrictEqual([])
+			expect(scanMatrixCases(matrix, distinct, 'today')).toStrictEqual([])
+		},
+	)
+
 	it('catches a dropped row, a conflicting row, an unlisted axis value, and an unreached row', () => {
 		const dropped = dropMatrixRow(matrix, 'projection-11')
 		const conflicted = appendMatrixConflict(matrix, 'projection-11', 'field', 'editor')
-		const withoutMonth = PROJECTION_SUBJECTS.filter((subject) => subject.control !== 'month')
+		const withoutMonth = [...PROJECTION_SUBJECTS, ...EDIT_SUBJECTS].filter(
+			(subject) => subject.control !== 'month',
+		)
 
 		expect(scanMatrixSilent(dropped, PROJECTION_SUBJECTS, 'field', 'ruled').length).toBeGreaterThan(
 			0,

@@ -3,17 +3,26 @@ import type {
 	FieldValue,
 	FormField,
 	FormInterface,
+	FormPreparationResult,
 	FormSchema,
 	FormSubmission,
 	FormValues,
 } from '@src/core'
 import type { MatrixCase, MatrixSubject, RecorderInterface, StateScenario } from '@orkestrel/test'
 import type { BindingLifecycleEvent, BindingLifecycleState } from './setup.js'
-import { createFormBinding, isFormBindingError, isFormControl, readForm } from '@src/browser'
-import { auditSchema, createForm, matchesField } from '@src/core'
+import {
+	createFormBinding,
+	isFormBindingError,
+	isFormControl,
+	readForm,
+	readFormControls,
+	resetFormControls,
+} from '@src/browser'
+import { auditSchema, createForm, matchesField, matchesValue } from '@src/core'
 import { attempt } from '@orkestrel/contract'
 import { createRecorder, requireValue, waitForDelay } from '@orkestrel/test'
-import { userEvent } from 'vitest/browser'
+import { cdp, userEvent } from 'vitest/browser'
+import { createProjectionSubject } from './setup.js'
 
 export interface NativeFormFixture {
 	readonly host: HTMLDivElement
@@ -1158,6 +1167,379 @@ export async function collectProjectionCases(
 	const cases: MatrixCase[] = []
 	for (const subject of subjects) {
 		cases.push(await driveProjectionCase(subject))
+	}
+	return cases
+}
+
+/** Lists every value the unread edit rows of `tests/fixtures/matrices/projection.md` name. */
+export const EDIT_AXES: Readonly<Record<string, readonly string[]>> = Object.freeze({
+	moment: Object.freeze(['click', 'input', 'script']),
+	edit: Object.freeze([
+		'click',
+		'label',
+		'unrendered',
+		'key',
+		'drag',
+		'pick',
+		'excess',
+		'assignment',
+	]),
+	change: Object.freeze(['text', 'class', 'fieldset', 'control']),
+	follow: Object.freeze([
+		'idle',
+		'refresh',
+		'clear',
+		'accept',
+		'reset',
+		'undo',
+		'prevent',
+		'submit',
+	]),
+})
+
+/** Builds one unread edit subject over the plain projection subject of its control. */
+export function createEditSubject(
+	control: string,
+	population: string,
+	edit: string,
+	overrides?: Readonly<Partial<Record<string, string>>>,
+): MatrixSubject {
+	return Object.freeze({
+		...createProjectionSubject({ control, population, moment: 'input' }),
+		edit,
+		change: 'text',
+		follow: 'idle',
+		...overrides,
+	})
+}
+
+const CHOICE_EDITS: ReadonlyArray<readonly [string, string, string]> = Object.freeze(
+	[
+		['checkbox', 'one'],
+		['checkbox', 'group'],
+		['radio', 'group'],
+	].flatMap(([control = '', population = '']) =>
+		['click', 'label', 'unrendered', 'key'].map(
+			(edit) => [control, population, edit] satisfies readonly [string, string, string],
+		),
+	),
+)
+
+const VALUE_EDITS: ReadonlyArray<readonly [string, string, string]> = Object.freeze([
+	['text', 'one', 'key'],
+	['email', 'one', 'key'],
+	['password', 'one', 'key'],
+	['textarea', 'one', 'key'],
+	['number', 'one', 'key'],
+	['range', 'one', 'key'],
+	['range', 'one', 'click'],
+	['range', 'one', 'drag'],
+	['date', 'one', 'key'],
+	['time', 'one', 'key'],
+	['datetime-local', 'one', 'key'],
+	['select-single', 'one', 'key'],
+	['select-multiple', 'one', 'click'],
+	['select-multiple', 'one', 'key'],
+	['file', 'one', 'pick'],
+])
+
+const FOLLOW_EDITS: ReadonlyArray<readonly [string, string, string]> = Object.freeze([
+	['text', 'one', 'key'],
+	['range', 'one', 'key'],
+	['select-single', 'one', 'key'],
+	['select-multiple', 'one', 'click'],
+	['checkbox', 'one', 'click'],
+	['checkbox', 'group', 'unrendered'],
+	['radio', 'group', 'click'],
+	['file', 'one', 'pick'],
+])
+
+/** Lists every driven unread edit subject of `tests/fixtures/matrices/projection.md`. */
+export const EDIT_SUBJECTS: readonly MatrixSubject[] = Object.freeze([
+	...[...CHOICE_EDITS, ...VALUE_EDITS].map((edit) => createEditSubject(...edit)),
+	...CHOICE_EDITS.map((edit) => createEditSubject(...edit, { moment: 'click' })),
+	...FOLLOW_EDITS.flatMap((edit) => [
+		...['class', 'fieldset'].map((change) => createEditSubject(...edit, { change })),
+		...['refresh', 'clear', 'accept', 'reset', 'undo'].map((follow) =>
+			createEditSubject(...edit, { follow }),
+		),
+	]),
+	// Chromium reports a `change` event as a page removes an edited text input, so the document reads it.
+	...FOLLOW_EDITS.filter(([control]) => control !== 'text').map((edit) =>
+		createEditSubject(...edit, { change: 'control' }),
+	),
+	...CHOICE_EDITS.map((edit) => createEditSubject(...edit, { moment: 'click', follow: 'prevent' })),
+	...FOLLOW_EDITS.map(([control, population]) =>
+		createEditSubject(control, population, 'assignment', { moment: 'script' }),
+	),
+	...['idle', 'refresh', 'clear', 'reset', 'submit'].map((follow) =>
+		createEditSubject('file', 'one', 'excess', { follow }),
+	),
+])
+
+/** Clicks one named control of a card form and fills the form through the autofill of Chromium. */
+export async function fillNativeCard(control: HTMLInputElement): Promise<void> {
+	// Chromium fills a form that a person has touched.
+	await userEvent.click(control)
+	const session = cdp()
+	const { frameTree } = await session.send('Page.getFrameTree')
+	const owner = requireValue(
+		frameTree.childFrames?.find((child) => child.frame.url === location.href),
+	)
+	// A search reads the nodes of a document that this session requested.
+	await session.send('DOM.getDocument')
+	const { searchId, resultCount } = await session.send('DOM.performSearch', {
+		query: `input[name="${control.name}"]`,
+	})
+	if (resultCount !== 1) throw new Error(`Found ${resultCount} controls named ${control.name}`)
+	const { nodeIds } = await session.send('DOM.getSearchResults', {
+		searchId,
+		fromIndex: 0,
+		toIndex: 1,
+	})
+	const { node } = await session.send('DOM.describeNode', { nodeId: requireValue(nodeIds[0]) })
+	await session.send('Autofill.trigger', {
+		fieldId: node.backendNodeId,
+		frameId: owner.frame.id,
+		card: {
+			number: '4111111111111111',
+			name: 'Ada',
+			expiryMonth: '12',
+			expiryYear: '2030',
+			cvc: '123',
+		},
+	})
+}
+
+/** Edits the last control of a group as a person does, or by a silent assignment of a script. */
+export async function performNativeEdit(
+	controls: readonly FormControl[],
+	edit: string,
+): Promise<void> {
+	const first = requireValue(controls[0])
+	const control = requireValue(controls.at(-1))
+	const type = control instanceof HTMLInputElement ? control.type : control.localName
+	switch (edit) {
+		case 'click':
+			await userEvent.click(
+				control instanceof HTMLSelectElement ? requireValue(control.options[1]) : control,
+			)
+			return
+		case 'label':
+		case 'unrendered':
+			await userEvent.click(requireValue(control.labels?.[0]?.querySelector('b')))
+			return
+		case 'key':
+			if (type === 'radio') first.focus()
+			else control.focus()
+			await userEvent.keyboard(
+				new Map([
+					['checkbox', '[Space]'],
+					['radio', '{ArrowDown}'],
+					['range', '{ArrowRight}'],
+					['date', '{ArrowUp}'],
+					['time', '{ArrowUp}'],
+					['datetime-local', '{ArrowUp}'],
+					['select', '{ArrowDown}'],
+				]).get(type) ?? '{End}7',
+			)
+			return
+		case 'drag':
+			await userEvent.dragAndDrop(control, control, {
+				sourcePosition: { x: 4, y: 8 },
+				targetPosition: { x: 100, y: 8 },
+			})
+			return
+		case 'pick':
+			await userEvent.upload(control, ['package.json', 'README.md'])
+			return
+		case 'excess':
+			await userEvent.upload(
+				control,
+				Array.from({ length: 1025 }, () => 'package.json'),
+			)
+			return
+		case 'assignment':
+			if (control instanceof HTMLInputElement && ['checkbox', 'radio'].includes(type))
+				control.checked = !control.checked
+			else if (control instanceof HTMLInputElement && type === 'file') {
+				const files = new DataTransfer()
+				files.items.add(new File(['a'], 'manifest.pdf'))
+				control.files = files.files
+			} else if (control instanceof HTMLSelectElement)
+				control.selectedIndex = control.multiple ? 1 : 2
+			else control.value = '7'
+			return
+		default:
+			throw new Error(`Unknown edit: ${edit}`)
+	}
+}
+
+const EDIT_MARKUP =
+	'<fieldset disabled><input name="extra"></fieldset><input name="other"><p>Before</p>'
+
+/** Owns one bound form whose page changes the DOM before the document reads an edit. */
+export class EditHarness {
+	readonly #subject: MatrixSubject
+	readonly #fixture: MarkupFormFixture
+	readonly #controls: readonly FormControl[]
+	readonly #field: FormField
+	readonly #initial: FieldValue | undefined
+	readonly #document: FormInterface
+	readonly #binding: FormBindingInterface
+	readonly #receipt: FormPreparationResult | undefined
+	readonly #before: string
+	readonly #changes = createRecorder<readonly [edited: boolean]>()
+	readonly #errors = createRecorder<readonly [unknown]>()
+	readonly #submissions = createRecorder<readonly [FormSubmission, HTMLElement | undefined]>()
+
+	constructor(subject: MatrixSubject) {
+		this.#subject = subject
+		this.#fixture = createMarkupForm(
+			`<form>${buildProjectionControl(subject)}${EDIT_MARKUP}</form>`,
+		)
+		this.#controls = this.#read()
+		const target = requireValue(this.#controls.at(-1))
+		if (target.labels?.length === 0) {
+			const label = document.createElement('label')
+			target.id = 'edit-target'
+			label.htmlFor = target.id
+			target.after(label)
+		}
+		const text = document.createElement('b')
+		text.textContent = 'Pick'
+		requireValue(target.labels?.[0]).append(text)
+		if (subject.edit === 'unrendered') target.style.display = 'none'
+		const projection = readForm(this.#fixture.element)
+		this.#field = requireValue(projection.schema.fields.find((field) => field.name === 'answer'))
+		this.#initial = projection.values.answer
+		this.#document = createForm(projection.schema, { values: projection.values })
+		this.#binding = createFormBinding(this.#fixture.element, this.#document, {
+			on: { error: this.#errors.handler, submit: this.#submissions.handler },
+		})
+		this.#receipt = subject.follow === 'accept' ? this.#document.prepare() : undefined
+		this.#before = JSON.stringify(readNativeState(this.#fixture.element))
+		if (subject.moment !== 'script')
+			this.#fixture.host.addEventListener(String(subject.moment), (event) => this.#change(event))
+	}
+
+	get field(): FormField {
+		return this.#field
+	}
+
+	/** Performs the edit and lets each page change and each read of the document settle. */
+	async act(): Promise<void> {
+		// A later task lets the observer report the markup of this fixture before the edit.
+		await waitForDelay()
+		await performNativeEdit(this.#controls, String(this.#subject.edit))
+		if (this.#subject.moment === 'script') this.#change()
+		await waitForDelay()
+		if (this.#subject.follow === 'submit') this.#fixture.element.requestSubmit()
+		if (this.#changes.calls[0]?.[0] !== true)
+			throw new Error(`No page change overtook the edit: ${JSON.stringify(this.#subject)}`)
+	}
+
+	/** Reports whose state the controls show and whether the document holds it. */
+	observe(): string {
+		const shown = attempt(() => readFormControls(this.#field, this.#read()))
+		const answer = this.#document.values.answer
+		const unread = this.#matches(answer, this.#initial)
+		if (!shown.success)
+			return unread && this.#errors.count > 0 && this.#submissions.count === 0 ? 'refused' : 'lost'
+		if (this.#matches(shown.value, answer)) return unread ? 'answer' : 'edit'
+		return unread ? 'unread' : 'lost'
+	}
+
+	destroy(): void {
+		this.#binding.destroy()
+		this.#document.destroy()
+		this.#fixture.destroy()
+	}
+
+	#read(): readonly FormControl[] {
+		return Array.from(this.#fixture.element.elements)
+			.filter(isFormControl)
+			.filter((control) => control.name === 'answer')
+	}
+
+	#matches(left: FieldValue | undefined, right: FieldValue | undefined): boolean {
+		return left === undefined || right === undefined ? left === right : matchesValue(left, right)
+	}
+
+	#change(event?: Event): void {
+		// The click of a label runs before the click of its control.
+		if (event?.target instanceof Element && event.target.closest('input,select,textarea') === null)
+			return
+		const element = this.#fixture.element
+		this.#changes.handler(JSON.stringify(readNativeState(element)) !== this.#before)
+		const paragraph = requireValue(element.querySelector('p'))
+		switch (this.#subject.change) {
+			case 'text':
+				paragraph.textContent = `Edited ${this.#changes.count}`
+				break
+			case 'class':
+				paragraph.classList.toggle('edited')
+				break
+			case 'fieldset':
+				for (const fieldset of element.querySelectorAll('fieldset')) fieldset.disabled = false
+				break
+			case 'control':
+				for (const control of this.#controls) control.replaceWith(control.cloneNode(true))
+				break
+			default:
+				throw new Error(`Unknown change: ${String(this.#subject.change)}`)
+		}
+		switch (this.#subject.follow) {
+			case 'refresh':
+				this.#binding.refresh()
+				break
+			case 'clear':
+				this.#document.clear()
+				break
+			case 'accept':
+				if (this.#receipt?.success === true) this.#document.accept(this.#receipt.value)
+				break
+			case 'reset':
+				element.reset()
+				break
+			case 'undo':
+				resetFormControls(this.#controls)
+				break
+			case 'prevent':
+				event?.preventDefault()
+				break
+		}
+	}
+}
+
+/** Drives one edit that a page change overtakes before the document reads it. */
+export async function driveEditCase(subject: MatrixSubject): Promise<MatrixCase> {
+	const harness = new EditHarness(subject)
+	try {
+		await harness.act()
+		return {
+			label: Object.values(subject).join('/'),
+			subject,
+			observed: {
+				result: 'field',
+				field: harness.field.control,
+				required: harness.field.rule?.required === true ? 'yes' : 'no',
+				answer: 'default',
+				stands: harness.observe(),
+			},
+		}
+	} finally {
+		harness.destroy()
+	}
+}
+
+/** Drives a population of unread edit subjects sequentially in the browser. */
+export async function collectEditCases(
+	subjects: readonly MatrixSubject[],
+): Promise<readonly MatrixCase[]> {
+	const cases: MatrixCase[] = []
+	for (const subject of subjects) {
+		cases.push(await driveEditCase(subject))
 	}
 	return cases
 }

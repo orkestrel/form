@@ -1,6 +1,7 @@
 import { ValidationGate } from '../../setup.js'
 import type { FormControl } from '@src/browser'
 import type { FormSubmission } from '@src/core'
+import type { NativeFormFixture } from '../../setupBrowser.js'
 import { createFormBinding, FormBindingError, isFormBindingError } from '@src/browser'
 import { createForm } from '@src/core'
 import { createRecorder, requireValue, waitForDelay } from '@orkestrel/test'
@@ -10,6 +11,7 @@ import {
 	createNativeFormFixture,
 	disturbNativeState,
 	editNativeAnswer,
+	fillNativeCard,
 	readNativeInput,
 	readNativeState,
 } from '../../setupBrowser.js'
@@ -272,7 +274,6 @@ describe('native binding', () => {
 		)
 		try {
 			const input = readNativeInput(fixture.host, 'query')
-			input.focus()
 			input.value = 'Unread'
 			fixture.binding.emitter.on('write', (control) => {
 				if (control.name === 'other') fixture.document.fill('query', 'Explicit')
@@ -331,14 +332,13 @@ describe('native binding', () => {
 		}
 	})
 
-	it('keeps mutation protection narrow across replacement controls and explicit refresh', async () => {
+	it('keeps an unread script write until a refresh and answers a replacement control', async () => {
 		const fixture = createNativeFormFixture(
 			{ fields: [{ name: 'query', control: 'text', default: 'Saved' }] },
 			'<form><input name="query"></form>',
 		)
 		try {
 			const input = readNativeInput(fixture.host, 'query')
-			input.focus()
 			input.value = 'Unread'
 			input.className = 'editing'
 			await waitForDelay()
@@ -860,6 +860,1044 @@ describe('native binding', () => {
 		}
 	})
 
+	it('keeps a typed minus sign while a page listener writes text', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'count', control: 'number' }] },
+			'<form><input type="number" name="count"><p></p></form>',
+		)
+		try {
+			const input = readNativeInput(fixture.host, 'count')
+			const paragraph = requireValue(fixture.element.querySelector('p'))
+			input.addEventListener('input', () => {
+				paragraph.textContent = 'Edited'
+			})
+			await userEvent.click(input)
+			await userEvent.keyboard('-5')
+			expect(input.value).toBe('-5')
+			expect(fixture.document.values.count).toBe(-5)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('keeps a tick and its document answer when a page listener enables a required field', async () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'gift', control: 'confirm' },
+					{ name: 'note', control: 'text', rule: { required: true } },
+				],
+			},
+			'<form><input type="checkbox" name="gift"><fieldset disabled><input name="note"></fieldset></form>',
+		)
+		try {
+			const box = readNativeInput(fixture.host, 'gift')
+			const fieldset = requireValue(fixture.element.querySelector('fieldset'))
+			box.addEventListener('click', () => {
+				fieldset.disabled = !box.checked
+			})
+			await userEvent.click(box)
+			await waitForDelay()
+			expect(box.checked).toBe(true)
+			expect(fixture.document.values.gift).toBe(true)
+			expect(fixture.document.disabled.has('note')).toBe(false)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('keeps a tick when a page listener moves the state of another field in the document', async () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{
+						name: 'topics',
+						control: 'checkbox',
+						choices: ['enable', 'touch', 'invalidate', 'disable'].map((value) => ({
+							value,
+							label: value,
+						})),
+					},
+					{ name: 'address', control: 'text', disabled: true },
+				],
+			},
+			'<form><input type="checkbox" name="topics" value="enable"><input type="checkbox" name="topics" value="touch"><input type="checkbox" name="topics" value="invalidate"><input type="checkbox" name="topics" value="disable"><input name="address"></form>',
+		)
+		try {
+			const [enable, touch, invalidate, disable] = fixture.element.querySelectorAll('input')
+			requireValue(enable).addEventListener('click', () => fixture.document.enable('address'))
+			requireValue(touch).addEventListener('click', () => fixture.document.touch('address'))
+			requireValue(invalidate).addEventListener('click', () =>
+				fixture.document.invalidate('address', 'Unknown address'),
+			)
+			requireValue(disable).addEventListener('click', () => fixture.document.disable('address'))
+			await userEvent.click(requireValue(enable))
+			expect(fixture.document.values.topics).toEqual(['enable'])
+			expect(fixture.document.disabled.has('address')).toBe(false)
+			await userEvent.click(requireValue(touch))
+			expect(fixture.document.values.topics).toEqual(['enable', 'touch'])
+			await userEvent.click(requireValue(invalidate))
+			expect(fixture.document.values.topics).toEqual(['enable', 'touch', 'invalidate'])
+			await userEvent.click(requireValue(disable))
+			expect(fixture.document.values.topics).toEqual(['enable', 'touch', 'invalidate', 'disable'])
+			expect(fixture.document.disabled.has('address')).toBe(true)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('repaints an unread tick when a page listener settles the document', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'gift', control: 'confirm', default: false }] },
+			'<form><input type="checkbox" name="gift"></form>',
+		)
+		try {
+			const box = readNativeInput(fixture.host, 'gift')
+			box.addEventListener('click', () => fixture.document.submit())
+			await userEvent.click(box)
+			await waitForDelay()
+			expect(fixture.document.status).toBe('settled')
+			expect(fixture.document.values.gift).toBe(false)
+			expect(box.checked).toBe(false)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('keeps a tick over a fill that repeats the held answer and drops it on a refresh', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'gift', control: 'confirm', default: false }] },
+			'<form><input type="checkbox" name="gift"><p></p></form>',
+		)
+		try {
+			const box = readNativeInput(fixture.host, 'gift')
+			const paragraph = requireValue(fixture.element.querySelector('p'))
+			const refuse = new AbortController()
+			box.addEventListener(
+				'click',
+				() => {
+					fixture.document.fill('gift', false)
+					paragraph.textContent = 'Not available'
+				},
+				{ signal: refuse.signal },
+			)
+			await userEvent.click(box)
+			expect(box.checked).toBe(true)
+			expect(fixture.document.values.gift).toBe(true)
+			fixture.document.fill('gift', false)
+			refuse.abort()
+			box.addEventListener('click', () => {
+				fixture.document.fill('gift', false)
+				fixture.binding.refresh()
+				paragraph.textContent = 'Still not available'
+			})
+			await userEvent.click(box)
+			expect(box.checked).toBe(false)
+			expect(fixture.document.values.gift).toBe(false)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('answers a select after the page removes its chosen option', async () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'country', control: 'select', open: true, choices: [], default: 'latvia' },
+					{ name: 'city', control: 'select', open: true, choices: [], default: 'riga' },
+				],
+			},
+			'<form><select name="country"><option>latvia</option><option>norway</option></select><select name="city"><option>oslo</option><option>riga</option></select></form>',
+		)
+		const writes = createRecorder<readonly [FormControl]>()
+		fixture.binding.emitter.on('write', writes.handler)
+		try {
+			const [country, city] = fixture.element.querySelectorAll('select')
+			requireValue(country).addEventListener('change', () => {
+				const chosen = [...requireValue(city).options].find((option) => option.value === 'riga')
+				chosen?.remove()
+			})
+			requireValue(country).focus()
+			await userEvent.keyboard('n')
+			await waitForDelay()
+			expect(fixture.document.values.country).toBe('norway')
+			expect(city?.value).toBe('')
+			expect(fixture.document.values.city).toBeUndefined()
+			expect(writes.calls).toEqual([[city]])
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it.each([['replaces'], ['removes']])(
+		'answers a radio group when the page %s the pick',
+		async (change) => {
+			const fixture = createNativeFormFixture(
+				{ fields: [{ name: 'plan', control: 'select', open: true, choices: [], default: 'a' }] },
+				'<form><label>A<input type="radio" name="plan" value="a"></label><label>B<input type="radio" name="plan" value="b"></label></form>',
+			)
+			try {
+				const [first, second] = fixture.element.querySelectorAll('label')
+				const fresh = document.createElement('label')
+				fresh.innerHTML = 'Sold out<input type="radio" name="plan" value="b">'
+				const nodes = change === 'replaces' ? [fresh] : []
+				requireValue(second)
+					.querySelector('input')
+					?.addEventListener('click', () => second?.replaceWith(...nodes))
+				await userEvent.click(requireValue(second))
+				await waitForDelay()
+				expect(second?.isConnected).toBe(false)
+				expect(first?.querySelector('input')?.checked).toBe(true)
+				fixture.binding.read()
+				expect(fixture.document.values.plan).toBe('a')
+			} finally {
+				fixture.destroy()
+			}
+		},
+	)
+
+	it('ends with no radio when a page listener unticks the pick and writes a message', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'plan', control: 'select', open: true, choices: [], default: 'a' }] },
+			'<form><input type="radio" name="plan" value="a"><input type="radio" name="plan" value="b"><p></p></form>',
+		)
+		try {
+			const [first, second] = fixture.element.querySelectorAll('input')
+			const paragraph = requireValue(fixture.element.querySelector('p'))
+			requireValue(second).addEventListener('input', () => {
+				requireValue(second).checked = false
+				paragraph.textContent = 'Plan b is sold out'
+			})
+			await userEvent.click(requireValue(second))
+			await waitForDelay()
+			expect([first?.checked, second?.checked]).toEqual([false, false])
+			expect(fixture.document.values.plan).toBeUndefined()
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it.each([[false], [true]])(
+		'keeps a partial date for correction when its field loses the focus and defer is %s',
+		async (defer) => {
+			const fixture = createNativeFormFixture(
+				{ fields: [{ name: 'due', control: 'date' }] },
+				'<form><input type="date" name="due"><button type="button">Help</button><button>Save</button></form>',
+			)
+			fixture.binding.destroy()
+			const binding = createFormBinding(fixture.element, fixture.document, { defer })
+			const submissions = createRecorder<readonly [FormSubmission, HTMLElement | undefined]>()
+			binding.emitter.on('submit', submissions.handler)
+			try {
+				const due = readNativeInput(fixture.host, 'due')
+				const [help, save] = fixture.element.querySelectorAll('button')
+				due.focus()
+				await userEvent.keyboard('0412')
+				expect(due.validity.badInput).toBe(true)
+				await userEvent.click(requireValue(help))
+				await waitForDelay()
+				expect(due.validity.badInput).toBe(true)
+				expect(due.getAttribute('aria-invalid')).toBe('true')
+				await userEvent.click(requireValue(save))
+				expect(submissions.count).toBe(0)
+				expect(document.activeElement).toBe(due)
+				await userEvent.keyboard('04122026')
+				await userEvent.click(requireValue(save))
+				expect(submissions.calls[0]?.[0].values).toEqual({ due: '2026-04-12' })
+			} finally {
+				binding.destroy()
+				fixture.destroy()
+			}
+		},
+	)
+
+	it('keeps what the browser fills beside the focused control and reads a later script', async () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'holder', control: 'text' },
+					{ name: 'number', control: 'text' },
+					{ name: 'cvc', control: 'text' },
+				],
+			},
+			'<form><input name="holder" autocomplete="cc-name"><input name="number" autocomplete="cc-number"><input name="cvc" autocomplete="cc-csc"><p></p></form>',
+		)
+		try {
+			const paragraph = requireValue(fixture.element.querySelector('p'))
+			fixture.element.addEventListener('input', () => paragraph.classList.toggle('edited'))
+			await fillNativeCard(readNativeInput(fixture.host, 'holder'))
+			await expect
+				.poll(() => fixture.document.values)
+				.toEqual({ holder: 'Ada', number: '4111111111111111', cvc: '123' })
+			expect(readNativeState(fixture.element)).toEqual(['Ada', '4111111111111111', '123'])
+			readNativeInput(fixture.host, 'number').value = '5'
+			paragraph.textContent = 'Edited'
+			await waitForDelay()
+			expect(readNativeInput(fixture.host, 'number').value).toBe('5')
+			expect(fixture.document.values.number).toBe('4111111111111111')
+			fixture.binding.read()
+			expect(fixture.document.values.number).toBe('5')
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('ends with the radio that a page listener writes over the picked one', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'plan', control: 'select', open: true, choices: [], default: 'a' }] },
+			'<form><input type="radio" name="plan" value="a"><input type="radio" name="plan" value="b"><input type="radio" name="plan" value="c"><p></p></form>',
+		)
+		try {
+			const [first, second, third] = fixture.element.querySelectorAll('input')
+			const paragraph = requireValue(fixture.element.querySelector('p'))
+			requireValue(second).addEventListener('input', () => {
+				requireValue(third).checked = true
+				paragraph.textContent = 'Plan b is sold out'
+			})
+			await userEvent.click(requireValue(second))
+			await waitForDelay()
+			expect([first?.checked, second?.checked, third?.checked]).toEqual([false, false, true])
+			expect(fixture.document.values.plan).toBe('c')
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('keeps the reported native error of a required box after a prevented click', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'terms', control: 'confirm' }] },
+			'<form><input type="checkbox" name="terms" required><p></p></form>',
+		)
+		try {
+			const box = readNativeInput(fixture.host, 'terms')
+			const paragraph = requireValue(fixture.element.querySelector('p'))
+			box.addEventListener('click', (event) => {
+				event.preventDefault()
+				paragraph.textContent = 'Read the terms first'
+			})
+			fixture.document.touch('terms')
+			const feedback = requireValue(fixture.host.querySelector<HTMLElement>('[data-form-feedback]'))
+			const message = feedback.textContent
+			expect(message).not.toBe('')
+			await userEvent.click(box)
+			await waitForDelay()
+			expect(box.checked).toBe(false)
+			expect(feedback.textContent).toBe(message)
+			expect(feedback.hidden).toBe(false)
+			expect(box.getAttribute('aria-invalid')).toBe('true')
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('repaints a locked field over a pick that a page change overtakes', async () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'plan', control: 'select', open: true, choices: [], default: 'a', locked: true },
+				],
+			},
+			'<form><select name="plan"><option>a</option><option>b</option></select><p></p></form>',
+		)
+		try {
+			const select = requireValue(fixture.element.querySelector('select'))
+			const paragraph = requireValue(fixture.element.querySelector('p'))
+			const shown = createRecorder<readonly [string]>()
+			select.addEventListener('input', () => {
+				paragraph.textContent = 'Edited'
+			})
+			fixture.host.addEventListener('input', () => shown.handler(select.value))
+			select.focus()
+			await userEvent.keyboard('b')
+			await waitForDelay()
+			expect(shown.calls).toEqual([['a']])
+			expect(select.value).toBe('a')
+			expect(fixture.document.values.plan).toBe('a')
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('answers a rebuilt option list from the document and reads the next pick', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'plan', control: 'select', open: true, choices: [], default: 'b' }] },
+			'<form><select name="plan"><option>a</option><option>b</option></select></form>',
+		)
+		try {
+			const select = requireValue(fixture.element.querySelector('select'))
+			select.replaceChildren(new Option('z'), new Option('a'), new Option('b'))
+			await waitForDelay()
+			expect(select.value).toBe('b')
+			select.focus()
+			await userEvent.keyboard('a')
+			expect(fixture.document.values.plan).toBe('a')
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('keeps a pick beside an earlier option that a page listener removes', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'plan', control: 'select', open: true, choices: [] }] },
+			'<form><select name="plan"><option value="">Choose</option><option>a</option><option>b</option></select></form>',
+		)
+		try {
+			const select = requireValue(fixture.element.querySelector('select'))
+			select.addEventListener('input', () => select.querySelector('[value=""]')?.remove())
+			select.focus()
+			await userEvent.keyboard('b')
+			await waitForDelay()
+			expect(select.value).toBe('b')
+			expect(fixture.document.values.plan).toBe('b')
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('answers a box that joins its group and leaves the pick beside a radio that joins', async () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{
+						name: 'topics',
+						control: 'checkbox',
+						choices: [
+							{ value: 'a', label: 'A' },
+							{ value: 'c', label: 'C' },
+						],
+						default: ['c'],
+					},
+					{ name: 'plan', control: 'select', open: true, choices: [], default: 'c' },
+				],
+			},
+			'<form><input type="checkbox" name="topics" value="a"><input type="radio" name="plan" value="a"></form>',
+		)
+		try {
+			const [box, radio] = fixture.element.querySelectorAll('input')
+			const more = document.createElement('input')
+			Object.assign(more, { type: 'checkbox', name: 'topics', value: 'c' })
+			const other = document.createElement('input')
+			Object.assign(other, { type: 'radio', name: 'plan', value: 'c' })
+			requireValue(box).addEventListener('click', () => box?.after(more))
+			requireValue(radio).addEventListener('click', () => radio?.after(other))
+			await userEvent.click(requireValue(box))
+			await userEvent.click(requireValue(radio))
+			await waitForDelay()
+			expect([box?.checked, more.checked]).toEqual([true, true])
+			expect([radio?.checked, other.checked]).toEqual([true, false])
+			expect(fixture.document.values).toEqual({ topics: ['a', 'c'], plan: 'a' })
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('keeps a refused pick, reads the next field, and refuses a submit until the pick changes', async () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'files', control: 'file', multiple: true },
+					{ name: 'name', control: 'text' },
+				],
+			},
+			'<form><input type="file" name="files" multiple><input name="name"><p></p></form>',
+		)
+		const errors = createRecorder<readonly [unknown]>()
+		const submissions = createRecorder<readonly [FormSubmission, HTMLElement | undefined]>()
+		fixture.binding.emitter.on('error', errors.handler)
+		fixture.binding.emitter.on('submit', submissions.handler)
+		try {
+			const files = readNativeInput(fixture.host, 'files')
+			const name = readNativeInput(fixture.host, 'name')
+			const paragraph = requireValue(fixture.element.querySelector('p'))
+			await userEvent.upload(
+				files,
+				Array.from({ length: 1025 }, () => 'package.json'),
+			)
+			const refused = errors.count
+			expect(refused).toBeGreaterThan(0)
+			paragraph.textContent = 'Edited'
+			await waitForDelay()
+			expect(files.files).toHaveLength(1025)
+
+			await userEvent.click(name)
+			await userEvent.keyboard('Ada')
+			await userEvent.tab()
+			expect(fixture.document.values.name).toBe('Ada')
+			expect(fixture.document.touched.has('name')).toBe(true)
+			expect(name.value).toBe('Ada')
+			expect(files.files).toHaveLength(1025)
+			expect(errors.count).toBe(refused)
+
+			fixture.element.requestSubmit()
+			expect(submissions.count).toBe(0)
+			expect(fixture.document.pending).toBeUndefined()
+			expect(errors.count).toBe(refused + 1)
+			expect(errors.calls.at(-1)).toStrictEqual(errors.calls[0])
+			expect(() => fixture.binding.read()).toThrow(FormBindingError)
+			expect(files.files).toHaveLength(1025)
+
+			await userEvent.upload(files, ['package.json'])
+			fixture.element.requestSubmit()
+			expect(submissions.calls[0]?.[0].values).toEqual({ files: ['package.json'], name: 'Ada' })
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('empties a refused pick when the document fills the field, clears, or refreshes', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'files', control: 'file', multiple: true }] },
+			'<form><input type="file" name="files" multiple></form>',
+		)
+		try {
+			const files = readNativeInput(fixture.host, 'files')
+			const excess = Array.from({ length: 1025 }, () => 'package.json')
+			await userEvent.upload(files, excess)
+			fixture.document.fill('files', ['saved.pdf'])
+			expect(files.files).toHaveLength(0)
+			await userEvent.upload(files, excess)
+			fixture.document.clear()
+			expect(files.files).toHaveLength(0)
+			await userEvent.upload(files, excess)
+			fixture.binding.refresh()
+			expect(files.files).toHaveLength(0)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('answers a control that replaces one with unreadable text', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'count', control: 'number', default: 3 }] },
+			'<form><input type="number" name="count"></form>',
+		)
+		try {
+			const input = readNativeInput(fixture.host, 'count')
+			input.select()
+			await userEvent.keyboard('-')
+			expect(input.validity.badInput).toBe(true)
+			const replacement = document.createElement('input')
+			replacement.type = 'number'
+			replacement.name = 'count'
+			replacement.value = '9'
+			input.replaceWith(replacement)
+			await waitForDelay()
+			expect(replacement.value).toBe('3')
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('keeps a tick when a page listener shows and focuses the next field', async () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'gift', control: 'confirm' },
+					{ name: 'note', control: 'text' },
+				],
+			},
+			'<form><input type="checkbox" name="gift"><input name="note" hidden></form>',
+		)
+		try {
+			const box = readNativeInput(fixture.host, 'gift')
+			const note = readNativeInput(fixture.host, 'note')
+			box.addEventListener('click', () => {
+				note.hidden = !box.checked
+				note.focus()
+			})
+			await userEvent.click(box)
+			await waitForDelay()
+			expect(document.activeElement).toBe(note)
+			expect(box.checked).toBe(true)
+			expect(fixture.document.values.gift).toBe(true)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('answers a prevented click with the earlier choice and reads the next click', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'gift', control: 'confirm', default: false }] },
+			'<form><input type="checkbox" name="gift"><p></p></form>',
+		)
+		try {
+			const box = readNativeInput(fixture.host, 'gift')
+			const paragraph = requireValue(fixture.element.querySelector('p'))
+			box.addEventListener(
+				'click',
+				(event) => {
+					event.preventDefault()
+					paragraph.textContent = 'Choose a wrapping first'
+				},
+				{ once: true },
+			)
+			await userEvent.click(box)
+			await waitForDelay()
+			expect(box.checked).toBe(false)
+			expect(fixture.document.values.gift).toBe(false)
+			await userEvent.click(box)
+			expect(box.checked).toBe(true)
+			expect(fixture.document.values.gift).toBe(true)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('keeps a tick of a box that a prevented press leaves without the focus', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'gift', control: 'confirm' }] },
+			'<form><input type="checkbox" name="gift"><p></p></form>',
+		)
+		const focused = createRecorder<readonly [boolean]>()
+		try {
+			const box = readNativeInput(fixture.host, 'gift')
+			const paragraph = requireValue(fixture.element.querySelector('p'))
+			box.addEventListener('mousedown', (event) => event.preventDefault())
+			box.addEventListener('click', () => {
+				focused.handler(document.activeElement === box)
+				paragraph.textContent = 'Edited'
+			})
+			await userEvent.click(box)
+			await waitForDelay()
+			expect(focused.calls).toEqual([[false]])
+			expect(box.checked).toBe(true)
+			expect(fixture.document.values.gift).toBe(true)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('keeps a date that a person picks through the picker of a button', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'due', control: 'date', default: '2026-04-12' }] },
+			'<form><input type="date" name="due"><button type="button">Pick</button><p></p></form>',
+		)
+		const inputs = createRecorder<readonly [trusted: boolean, focus: Element | null]>()
+		try {
+			const due = readNativeInput(fixture.host, 'due')
+			const button = requireValue(fixture.element.querySelector('button'))
+			const paragraph = requireValue(fixture.element.querySelector('p'))
+			button.addEventListener('click', () => due.showPicker())
+			due.addEventListener('input', (event) => {
+				inputs.handler(event.isTrusted, document.activeElement)
+				paragraph.textContent = 'Edited'
+			})
+			await userEvent.click(button)
+			// The picker opens in a later task and reports no event, so each key repeats until it lands.
+			await expect
+				.poll(async () => {
+					await userEvent.keyboard('{ArrowLeft}')
+					return inputs.count
+				})
+				.toBeGreaterThan(0)
+			await userEvent.keyboard('{Enter}')
+			await waitForDelay()
+			expect(inputs.calls[0]).toEqual([true, button])
+			expect(due.value).not.toBe('2026-04-12')
+			expect(fixture.document.values.due).toBe(due.value)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it.each<readonly [event: string, act: (fixture: NativeFormFixture) => void]>([
+		['a preparation', (fixture) => fixture.document.prepare()],
+		[
+			'a refused save',
+			(fixture) => {
+				fixture.document.prepare()
+				fixture.document.invalidate('note', 'Unknown note')
+				fixture.document.abort(requireValue(fixture.document.pending))
+			},
+		],
+		[
+			'an accepted save',
+			(fixture) => {
+				fixture.document.prepare()
+				fixture.document.accept(requireValue(fixture.document.pending))
+			},
+		],
+		['a fill of another field', (fixture) => fixture.document.fill('note', 'Harbor')],
+		['a page change', (fixture) => fixture.element.append('Edited')],
+	])('keeps a partial date through %s and drops it on its own fill', async (_event, act) => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'due', control: 'date' },
+					{ name: 'note', control: 'text' },
+				],
+			},
+			'<form><input type="date" name="due"><input name="note"></form>',
+		)
+		try {
+			const due = readNativeInput(fixture.host, 'due')
+			const note = readNativeInput(fixture.host, 'note')
+			due.focus()
+			await userEvent.keyboard('0412')
+			act(fixture)
+			await waitForDelay()
+			expect(due.validity.badInput).toBe(true)
+			note.focus()
+			await waitForDelay()
+			expect(due.validity.badInput).toBe(true)
+			expect(due.getAttribute('aria-invalid')).toBe('true')
+			due.focus()
+			await userEvent.keyboard('04122026')
+			expect(fixture.document.values.due).toBe('2026-04-12')
+			await userEvent.keyboard('{Backspace}')
+			fixture.document.fill('due', '2026-05-01')
+			expect(due.value).toBe('2026-05-01')
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('submits a tick whose input and change events the page stops', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'gift', control: 'confirm', default: false }] },
+			'<form><input type="checkbox" name="gift"><button>Save</button><p></p></form>',
+		)
+		const submissions = createRecorder<readonly [FormSubmission, HTMLElement | undefined]>()
+		fixture.binding.emitter.on('submit', submissions.handler)
+		try {
+			const box = readNativeInput(fixture.host, 'gift')
+			const paragraph = requireValue(fixture.element.querySelector('p'))
+			for (const type of ['input', 'change']) {
+				box.addEventListener(type, (event) => {
+					event.stopPropagation()
+					paragraph.textContent = type
+				})
+			}
+			await userEvent.click(box)
+			await userEvent.click(requireValue(fixture.element.querySelector('button')))
+			expect(box.checked).toBe(true)
+			expect(submissions.calls[0]?.[0].values).toEqual({ gift: true })
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('writes over the unread edit of a filled field alone and over every edit on a clear', async () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'gift', control: 'confirm', default: false },
+					{ name: 'note', control: 'text', default: 'Saved' },
+				],
+			},
+			'<form><input type="checkbox" name="gift"><input name="note"></form>',
+		)
+		try {
+			const box = readNativeInput(fixture.host, 'gift')
+			const note = readNativeInput(fixture.host, 'note')
+			box.checked = true
+			note.value = 'Unread'
+			fixture.document.fill('note', 'Port')
+			expect([box.checked, note.value]).toEqual([true, 'Port'])
+			fixture.binding.read()
+			expect(fixture.document.values).toEqual({ gift: true, note: 'Port' })
+			box.checked = false
+			note.value = 'Unread'
+			fixture.document.clear()
+			expect([box.checked, note.value]).toEqual([false, 'Saved'])
+			box.checked = true
+			note.value = 'Unread'
+			fixture.binding.refresh()
+			expect([box.checked, note.value]).toEqual([false, 'Saved'])
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it.each<readonly [when: string, listen: (event: Event, fill: () => void) => void]>([
+		['directly', (_event, fill) => fill()],
+		['after a settled promise', (_event, fill) => void Promise.resolve().then(fill)],
+		[
+			'and stops the event',
+			(event, fill) => {
+				event.stopPropagation()
+				fill()
+			},
+		],
+	])('submits the radio and the box that a prevented click fills %s', async (_when, listen) => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'plan', control: 'select', open: true, choices: [], default: 'a' },
+					{ name: 'gift', control: 'confirm', default: false },
+				],
+			},
+			'<form><input type="radio" name="plan" value="a"><input type="radio" name="plan" value="b"><input type="checkbox" name="gift"><button>Save</button></form>',
+		)
+		const submissions = createRecorder<readonly [FormSubmission, HTMLElement | undefined]>()
+		fixture.binding.emitter.on('submit', submissions.handler)
+		try {
+			const [first, second, box] = fixture.element.querySelectorAll('input')
+			requireValue(second).addEventListener('click', (event) => {
+				event.preventDefault()
+				listen(event, () => fixture.document.fill('plan', 'b'))
+			})
+			requireValue(box).addEventListener('click', (event) => {
+				event.preventDefault()
+				listen(event, () => fixture.document.fill('gift', true))
+			})
+			await userEvent.click(requireValue(second))
+			await userEvent.click(requireValue(box))
+			await waitForDelay()
+			expect([first?.checked, second?.checked, box?.checked]).toEqual([false, true, true])
+			await userEvent.click(requireValue(fixture.element.querySelector('button')))
+			expect(submissions.calls[0]?.[0].values).toEqual({ plan: 'b', gift: true })
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it.each<
+		readonly [
+			write: string,
+			act: (fixture: NativeFormFixture) => void,
+			shown: number,
+			answer: string,
+		]
+	>([
+		['clear', (fixture) => fixture.document.clear(), 1, 'a'],
+		['refresh', (fixture) => fixture.binding.refresh(), 0, 'b'],
+	])(
+		'answers a radio group after a %s in a prevented click',
+		async (_write, act, shown, answer) => {
+			const fixture = createNativeFormFixture(
+				{ fields: [{ name: 'plan', control: 'select', open: true, choices: [], default: 'a' }] },
+				'<form><input type="radio" name="plan" value="a"><input type="radio" name="plan" value="b"><input type="radio" name="plan" value="c"></form>',
+			)
+			try {
+				const radios = [...fixture.element.querySelectorAll('input')]
+				fixture.document.fill('plan', 'b')
+				// The browser restores this pick after the prevented click.
+				requireValue(radios.at(shown)).checked = true
+				requireValue(radios.at(2)).addEventListener('click', (event) => {
+					event.preventDefault()
+					act(fixture)
+				})
+				await userEvent.click(requireValue(radios.at(2)))
+				await waitForDelay()
+				expect(radios.filter((radio) => radio.checked).map((radio) => radio.value)).toEqual([
+					answer,
+				])
+			} finally {
+				fixture.destroy()
+			}
+		},
+	)
+
+	it('keeps each refused choice out of the answers when the prevented click writes another field', async () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'plan', control: 'select', open: true, choices: [], default: 'a' },
+					{ name: 'gift', control: 'confirm', default: false },
+					{ name: 'terms', control: 'confirm', default: true },
+					{ name: 'note', control: 'text' },
+				],
+			},
+			'<form><input type="radio" name="plan" value="a"><input type="radio" name="plan" value="b"><input type="checkbox" name="gift"><input type="checkbox" name="terms"><input name="note"></form>',
+		)
+		try {
+			const note = readNativeInput(fixture.host, 'note')
+			const choices = [...fixture.element.querySelectorAll<HTMLInputElement>('input[type]')]
+			for (const choice of choices.slice(1)) {
+				choice.addEventListener('click', (event) => {
+					event.preventDefault()
+					note.value += 'Refused. '
+					note.dispatchEvent(new Event('input', { bubbles: true }))
+				})
+				await userEvent.click(choice)
+				await waitForDelay()
+			}
+			expect(choices.map((choice) => choice.checked)).toEqual([true, false, false, true])
+			fixture.binding.read()
+			expect(fixture.document.values).toEqual({
+				plan: 'a',
+				gift: false,
+				terms: true,
+				note: 'Refused. Refused. Refused. ',
+			})
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('keeps an unread tick through a prevented click that fills nothing', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'gift', control: 'confirm', default: false }] },
+			'<form><input type="checkbox" name="gift"></form>',
+		)
+		try {
+			const box = readNativeInput(fixture.host, 'gift')
+			box.checked = true
+			box.addEventListener('click', (event) => event.preventDefault())
+			await userEvent.click(box)
+			await waitForDelay()
+			expect(box.checked).toBe(true)
+			fixture.binding.read()
+			expect(fixture.document.values.gift).toBe(true)
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('drops the message that asks for a file when a read refuses the pick', async () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'files', control: 'file', multiple: true },
+					{ name: 'name', control: 'text' },
+				],
+			},
+			'<form><input type="file" name="files" multiple required><input name="name"></form>',
+		)
+		try {
+			const files = readNativeInput(fixture.host, 'files')
+			fixture.element.requestSubmit()
+			const feedback = requireValue(
+				fixture.host.querySelector<HTMLElement>('[data-form-feedback="files"]'),
+			)
+			expect(feedback.textContent).not.toBe('')
+			expect(files.getAttribute('aria-invalid')).toBe('true')
+			await userEvent.upload(
+				files,
+				Array.from({ length: 1025 }, () => 'package.json'),
+			)
+			expect(files.files).toHaveLength(1025)
+			expect(feedback.textContent).toBe('')
+			expect(files.validationMessage).toBe('')
+			expect(files.hasAttribute('aria-invalid')).toBe(false)
+			await userEvent.click(readNativeInput(fixture.host, 'name'))
+			await userEvent.keyboard('Ada')
+			expect(files.files).toHaveLength(1025)
+			expect(feedback.textContent).toBe('')
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('drops the rule of the schema that asks for a file when a read refuses the pick', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'files', control: 'file', multiple: true, rule: { minimum: 1 } }] },
+			'<form><input type="file" name="files" multiple></form>',
+		)
+		try {
+			const files = readNativeInput(fixture.host, 'files')
+			fixture.element.requestSubmit()
+			const feedback = requireValue(
+				fixture.host.querySelector<HTMLElement>('[data-form-feedback="files"]'),
+			)
+			expect(feedback.textContent).not.toBe('')
+			await userEvent.upload(
+				files,
+				Array.from({ length: 1025 }, () => 'package.json'),
+			)
+			expect(files.files).toHaveLength(1025)
+			expect([feedback.textContent, files.validationMessage]).toEqual(['', ''])
+			expect(files.hasAttribute('aria-invalid')).toBe(false)
+			fixture.document.invalidate('files', 'Pick fewer files')
+			expect(feedback.textContent).toBe('Pick fewer files')
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('keeps the reset of a later field that a fill listener writes during a read', async () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{ name: 'country', control: 'select', open: true, choices: [], default: 'latvia' },
+					{ name: 'city', control: 'select', open: true, choices: [], default: 'riga' },
+				],
+			},
+			'<form><select name="country"><option>latvia</option><option>norway</option></select><select name="city"><option>riga</option><option>oslo</option></select></form>',
+		)
+		try {
+			const [country, city] = fixture.element.querySelectorAll('select')
+			fixture.document.emitter.on('fill', (name) => {
+				if (name === 'country') fixture.document.fill('city', undefined)
+			})
+			requireValue(country).focus()
+			await userEvent.keyboard('n')
+			await waitForDelay()
+			expect(fixture.document.values).toEqual({ country: 'norway' })
+			expect(city?.value).toBe('')
+			requireValue(city).focus()
+			await userEvent.keyboard('o')
+			expect(fixture.document.values).toEqual({ country: 'norway', city: 'oslo' })
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('answers a select whose options arrive after its document answer', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'city', control: 'select', open: true, choices: [], default: 'riga' }] },
+			'<form><select name="city"><option>oslo</option></select></form>',
+		)
+		try {
+			const select = requireValue(fixture.element.querySelector('select'))
+			expect(select.selectedIndex).toBe(-1)
+			select.append(new Option('riga'))
+			await waitForDelay()
+			expect(select.value).toBe('riga')
+			fixture.binding.read()
+			expect(fixture.document.values.city).toBe('riga')
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('keeps a pick of a radio that joined beside an earlier unread pick', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'plan', control: 'select', open: true, choices: [] }] },
+			'<form><input type="radio" name="plan" value="a"><p></p></form>',
+		)
+		try {
+			const first = readNativeInput(fixture.host, 'plan')
+			const paragraph = requireValue(fixture.element.querySelector('p'))
+			const more = document.createElement('input')
+			Object.assign(more, { type: 'radio', name: 'plan', value: 'b' })
+			for (const type of ['input', 'change'])
+				fixture.element.addEventListener(type, (event) => event.stopPropagation())
+			first.addEventListener('click', () => first.after(more))
+			more.addEventListener('click', () => {
+				paragraph.textContent = 'Edited'
+			})
+			await userEvent.click(first)
+			await userEvent.click(more)
+			await waitForDelay()
+			expect([first.checked, more.checked]).toEqual([false, true])
+			expect(fixture.document.values.plan).toBeUndefined()
+			fixture.binding.read()
+			expect(fixture.document.values.plan).toBe('b')
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('answers a radio group that a checked radio joins', async () => {
+		const fixture = createNativeFormFixture(
+			{ fields: [{ name: 'plan', control: 'select', open: true, choices: [], default: 'a' }] },
+			'<form><input type="radio" name="plan" value="a"></form>',
+		)
+		try {
+			const first = readNativeInput(fixture.host, 'plan')
+			first.insertAdjacentHTML('afterend', '<input type="radio" name="plan" value="b" checked>')
+			expect(first.checked).toBe(false)
+			await waitForDelay()
+			expect(first.checked).toBe(true)
+			fixture.binding.read()
+			expect(fixture.document.values.plan).toBe('a')
+		} finally {
+			fixture.destroy()
+		}
+	})
+
 	it('replaces unreadable numeric text with the document answer on explicit refresh', async () => {
 		const fixture = createNativeFormFixture(
 			{ fields: [{ name: 'count', control: 'number' }] },
@@ -1305,6 +2343,8 @@ describe('native binding', () => {
 			expect(isFormBindingError(errors.calls[0]?.[0])).toBe(true)
 			duplicate.remove()
 			await waitForDelay()
+			expect(readNativeInput(fixture.host, 'name').value).toBe('B')
+			fixture.binding.refresh()
 			expect(readNativeInput(fixture.host, 'name').value).toBe('A')
 		} finally {
 			fixture.destroy()

@@ -9,24 +9,29 @@ How `readForm` projects a native `form` element's controls, constraints, live va
 - A refusal row answers every outcome with `refused` or `absent`, and `readForm` throws a `FormBindingError` coded `CONTROL` without writing to the page.
 - A skipped row answers `result` with `skipped` and the remaining outcomes with `absent` because non-answer controls and unconstrained nameless controls declare no field.
 - A field row splits its outcomes across `## Field mapping`, `## Required rule`, `## Answer state`, and `## Binding outcome`; rows in different tables write different outcome columns and never conflict.
+- An `## Unread edit` row concludes `stands` alone; its `moment` values keep it apart from every other table.
 - Every row holds today against the real implementation, so `today` stays blank.
 
 ## Axes
 
-| column      | part      | from                                                                                          |
-| ----------- | --------- | --------------------------------------------------------------------------------------------- |
-| control     | condition | PROJECTION_AXES: native control markup kind, or `empty` for a form with no named controls     |
-| population  | condition | PROJECTION_AXES: controls sharing the field name (`one`, `group`, or refusal populations)     |
-| constraint  | condition | PROJECTION_AXES: native constraint attribute or custom validity (`plain` when unconstrained)  |
-| value       | condition | PROJECTION_AXES: value state held by the control at the read                                  |
-| enablement  | condition | PROJECTION_AXES: native enablement or ancestor state at the read                              |
-| association | condition | PROJECTION_AXES: descendant, `form=` from outside, or nameless                                |
-| moment      | condition | PROJECTION_AXES: read alone or a DOM change performed after binding opens                     |
-| result      | outcome   | Whether `readForm` projects a `field`, skips the control (`skipped`), or throws (`refused`)   |
-| field       | outcome   | Projected `FieldControl`, or `absent` when skipped or refused                                 |
-| required    | outcome   | Whether `rule.required` repeats in the projected schema (`yes`, `no`, or `absent`)            |
-| answer      | outcome   | How the answer appears across read and binding (`default`, `preserved`, `empty`, or `absent`) |
-| bound       | outcome   | How `createForm` and `createFormBinding` behave on the projection                             |
+| column      | part      | from                                                                                                                                    |
+| ----------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| control     | condition | PROJECTION_AXES: native control markup kind, or `empty` for a form with no named controls                                               |
+| population  | condition | PROJECTION_AXES: controls sharing the field name (`one`, `group`, or refusal populations)                                               |
+| constraint  | condition | PROJECTION_AXES: native constraint attribute or custom validity (`plain` when unconstrained)                                            |
+| value       | condition | PROJECTION_AXES: value state held by the control at the read                                                                            |
+| enablement  | condition | PROJECTION_AXES: native enablement or ancestor state at the read                                                                        |
+| association | condition | PROJECTION_AXES: descendant, `form=` from outside, or nameless                                                                          |
+| moment      | condition | PROJECTION_AXES: read alone or a DOM change performed after binding opens; EDIT_AXES: when the page changes the DOM over an unread edit |
+| edit        | condition | EDIT_AXES: how the control was edited; `unrendered` clicks the label of a control that is not rendered                                  |
+| change      | condition | EDIT_AXES: what the page changes in the DOM                                                                                             |
+| follow      | condition | EDIT_AXES: what the page does next in the same listener (`idle` for nothing), or a later `submit`                                       |
+| result      | outcome   | Whether `readForm` projects a `field`, skips the control (`skipped`), or throws (`refused`)                                             |
+| field       | outcome   | Projected `FieldControl`, or `absent` when skipped or refused                                                                           |
+| required    | outcome   | Whether `rule.required` repeats in the projected schema (`yes`, `no`, or `absent`)                                                      |
+| answer      | outcome   | How the answer appears across read and binding (`default`, `preserved`, `empty`, or `absent`)                                           |
+| bound       | outcome   | How `createForm` and `createFormBinding` behave on the projection                                                                       |
+| stands      | outcome   | What the controls end with: the `edit` and the document holds it, the `answer`, an `unread` state, or an edit `refused` with an error   |
 
 ## Refusals
 
@@ -107,3 +112,16 @@ How `readForm` projects a native `form` element's controls, constraints, live va
 | projection-48 | text \| search \| email \| url \| tel \| password \| revealed-password \| number \| range \| date \| time \| datetime-local \| textarea \| select-single \| select-multiple \| radio | one \| group | required                                   | default \| emptied \| bad \| blank-option \| blank-text | enabled \| first-legend \| inert-ancestor | descendant \| external | at-read                            | document-refusal | Refuses unanswered required fields through the document's `required` rule.            | holds |       |
 | projection-49 | text \| search \| email \| url \| tel \| password \| revealed-password \| number \| range \| date \| time \| datetime-local \| textarea \| select-single \| select-multiple \| radio | one \| group | required                                   | edited                                                  | enabled \| first-legend \| inert-ancestor | descendant \| external | at-read                            | active           | Accepts answered required fields when the control holds a live value at the read.     | holds |       |
 | projection-50 | text \| search \| email \| url \| tel \| password \| revealed-password \| number \| range \| date \| time \| datetime-local \| textarea \| select-single \| select-multiple \| radio | one \| group | required                                   |                                                         | enabled \| first-legend \| inert-ancestor | descendant \| external | attribute-changed \| options-added | active           | Stays sound after revealing or hiding a password or adding options after the read.    | holds |       |
+
+## Unread edit
+
+| id            | control           | moment         | edit                                                | change                    | follow                    | stands  | why                                                                               | state | today |
+| ------------- | ----------------- | -------------- | --------------------------------------------------- | ------------------------- | ------------------------- | ------- | --------------------------------------------------------------------------------- | ----- | ----- |
+| projection-51 |                   | click \| input | click \| label \| unrendered \| key \| drag \| pick | text \| class \| fieldset | idle                      | edit    | Leaves a field as the person left it until the document reads it.                 | holds |       |
+| projection-52 |                   | input          | click \| unrendered \| key \| pick                  | text                      | accept                    | edit    | Leaves an unread edit through an acceptance, which carries no answer.             | holds |       |
+| projection-53 |                   | input          | click \| unrendered \| key \| pick                  | text                      | undo                      | answer  | Ends with the choice that a page listener takes back.                             | holds |       |
+| projection-54 |                   | input          | click \| unrendered \| key \| pick \| excess        | text                      | refresh \| clear \| reset | answer  | Writes the answer of the document over an unread edit.                            | holds |       |
+| projection-55 | checkbox \| radio | click          |                                                     | text                      | prevent                   | answer  | Ends with the earlier choice when a page listener prevents the click.             | holds |       |
+| projection-56 |                   | input          | click \| unrendered \| key \| pick                  | control                   | idle                      | answer  | Writes the answer of the document into a control that a page listener replaces.   | holds |       |
+| projection-57 |                   | script         | assignment                                          | text                      | idle                      | unread  | Leaves a control that a script writes with no event until the next read takes it. | holds |       |
+| projection-58 | file              | input          | excess                                              | text                      | idle \| submit            | refused | Leaves more files than the document takes, reports the error, and sends nothing.  | holds |       |

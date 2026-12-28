@@ -5,14 +5,22 @@ import {
 	BrowserScenarioHarness,
 	buildBrowserStateScenarios,
 	collectBrowserMatrixCases,
+	collectEditCases,
 	collectProjectionCases,
 	createBrowserScenarioHarness,
+	createEditSubject,
 	createMarkupForm,
 	createNativeFormFixture,
 	driveBrowserMatrixCase,
+	driveEditCase,
 	drivePresentationCase,
 	driveProjectionCase,
+	EDIT_AXES,
+	EDIT_SUBJECTS,
+	EditHarness,
 	editNativeAnswer,
+	fillNativeCard,
+	performNativeEdit,
 	readNativeInput,
 	readPresentationFeedback,
 } from './setupBrowser.js'
@@ -81,6 +89,23 @@ describe('native form fixtures', () => {
 		expect(fixture.binding.destroyed).toBe(true)
 	})
 
+	it('fills a card form through the browser and refuses a name that two controls share', async () => {
+		const markup = createMarkupForm(
+			'<form><input name="holder" autocomplete="cc-name"><input name="number" autocomplete="cc-number"><input name="cvc" autocomplete="cc-csc"><input name="twin"><input name="twin"></form>',
+		)
+		try {
+			await fillNativeCard(readNativeInput(markup.host, 'holder'))
+			const number = readNativeInput(markup.host, 'number')
+			await expect.poll(() => number.value).toBe('4111111111111111')
+			expect(number.matches(':autofill')).toBe(true)
+			await expect(fillNativeCard(readNativeInput(markup.host, 'twin'))).rejects.toThrow(
+				'Found 2 controls named twin',
+			)
+		} finally {
+			markup.destroy()
+		}
+	})
+
 	it('refuses missing forms and cleans failed construction', () => {
 		expect(() =>
 			createNativeFormFixture({ fields: [{ name: 'name', control: 'text' }] }, '<span></span>'),
@@ -144,5 +169,39 @@ describe('native form fixtures', () => {
 		const collected = await collectProjectionCases([createProjectionSubject({ control: 'month' })])
 		expect(collected).toHaveLength(1)
 		expect(collected[0]?.observed.result).toBe('refused')
+	})
+
+	it('edits controls and drives distinct unread edit subjects over every declared axis value', async () => {
+		const labels = EDIT_SUBJECTS.map((subject) => Object.values(subject).join('/'))
+		expect(new Set(labels).size).toBe(EDIT_SUBJECTS.length)
+		for (const [axis, values] of Object.entries(EDIT_AXES)) {
+			const seen = new Set(EDIT_SUBJECTS.map((subject) => String(subject[axis])))
+			expect(values.filter((value) => !seen.has(value))).toStrictEqual([])
+		}
+
+		const markup = createMarkupForm('<form><input name="title" value="Notes"></form>')
+		try {
+			const title = readNativeInput(markup.host, 'title')
+			await performNativeEdit([title], 'key')
+			expect(title.value).toBe('Notes7')
+			await expect(performNativeEdit([title], 'unknown')).rejects.toThrow('Unknown edit')
+		} finally {
+			markup.destroy()
+		}
+
+		const subject = createEditSubject('checkbox', 'one', 'assignment', { moment: 'script' })
+		const harness = new EditHarness(subject)
+		try {
+			expect(harness.field.control).toBe('confirm')
+			expect(harness.observe()).toBe('answer')
+		} finally {
+			harness.destroy()
+		}
+		expect((await driveEditCase(subject)).observed.stands).toBe('unread')
+		await expect(driveEditCase(createEditSubject('text', 'one', 'drag'))).rejects.toThrow(
+			'No page change overtook the edit',
+		)
+		const collected = await collectEditCases([createEditSubject('text', 'one', 'key')])
+		expect(collected[0]?.observed.stands).toBe('edit')
 	})
 })

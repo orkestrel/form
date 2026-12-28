@@ -1602,9 +1602,20 @@ raise a `CONTROL` binding error before answers or native values change. Radio an
 are supported; a confirm field uses one checkbox. Native input and change events import answers,
 and focusout touches the field. Explicit `read()` and `refresh()` also rediscover membership.
 A mutation observer follows membership, association, and native constraint attributes without polling.
-During mutation-driven painting, a focused text input or textarea whose value changed since its last
-projection keeps that edit until the input event reads it. Explicit document fills and refreshes still
-project the document's answer. Replacement controls receive the document's value.
+A field whose controls differ from what the binding last wrote or read there holds an unread change,
+and the binding leaves the whole field as it stands until the next read imports it. A control that a
+script writes without an event counts too. A fill of that field, a clear, and a `refresh()` call write
+the document's answer over the change; a fill of another field and every other document event keep it.
+A locked field and a settled document always show the document's answer. So does a control that joins
+or replaces another, an option list that the page rebuilds, and a radio group that a picked radio
+joins or leaves.
+
+A fill that repeats the held answer emits no `fill` event, so the binding keeps the change and the
+next read imports it. To refuse a choice in a `click` listener, call `refresh()` after the fill.
+
+A field whose read throws, such as a pick of more files than one answer can hold, also stays as it
+stands. The `error` event reports the failure, other fields still import their changes, and a submit
+refuses with the same error.
 
 ### Read a form from native markup
 

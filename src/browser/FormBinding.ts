@@ -8,8 +8,9 @@ import type {
 	FormBindingValidity,
 	FormControl,
 } from './types.js'
+import { attempt } from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
-import { matchesValue } from '@src/core'
+import { extractChanges, matchesValue } from '@src/core'
 import { FormBindingError, isFormBindingError } from './errors.js'
 import {
 	matchesFormControls,
@@ -36,10 +37,13 @@ export class FormBinding implements FormBindingInterface {
 	readonly #logical = new Set<string>()
 	readonly #unreadable = new Set<string>()
 	readonly #names = new Map<FormControl, string>()
-	readonly #readings = new Map<FormControl, string>()
+	readonly #natives = new Map<string, readonly FieldError[]>()
+	readonly #states = new Map<FormControl, ReadonlyMap<Element, string | boolean>>()
 	readonly #lists = new Map<HTMLSelectElement, HTMLSelectElement>()
 	readonly #resets = new Map<HTMLSelectElement, readonly string[]>()
 	readonly #deferred = new Set<string>()
+	// The fields of clicks still in dispatch, less each field that the document has written over.
+	readonly #choices = new Set<string>()
 
 	readonly #refresh = this.#onState.bind(this)
 	readonly #fill = this.#onFill.bind(this)
@@ -55,7 +59,7 @@ export class FormBinding implements FormBindingInterface {
 	#summaryText = ''
 	#destroyed = false
 	#running = false
-	#preserve: boolean | undefined
+	#stale = false
 	#reading = false
 	#excluding: string | undefined
 	#changed = false
@@ -83,7 +87,7 @@ export class FormBinding implements FormBindingInterface {
 		this.#document = document
 		this.#options = options
 		this.#emitter = new Emitter<FormBindingEventMap>(options)
-		this.#observer = new MutationObserver(() => this.#onDocument(true))
+		this.#observer = new MutationObserver(() => this.#onDocument())
 		for (const name of document.disabled) this.#logical.add(name)
 		try {
 			this.#controls = this.#discover()
@@ -93,6 +97,10 @@ export class FormBinding implements FormBindingInterface {
 			element.ownerDocument.addEventListener('input', (event) => this.#onInput(event), { signal })
 			element.ownerDocument.addEventListener('change', (event) => this.#onInput(event), { signal })
 			element.ownerDocument.addEventListener('focusout', (event) => this.#onBlur(event), { signal })
+			element.ownerDocument.addEventListener('click', (event) => this.#onChoice(event), {
+				signal,
+				capture: true,
+			})
 			element.ownerDocument.addEventListener('click', (event) => this.#onClick(event), { signal })
 			if (options?.defer) {
 				element.ownerDocument.addEventListener('pointerdown', (event) => this.#onPress(event), {
@@ -176,46 +184,15 @@ export class FormBinding implements FormBindingInterface {
 
 	/** Imports mounted enabled controls without acknowledging their answers. */
 	read(): void {
-		if (this.#destroyed || this.#reading || this.#document.status !== 'editing') return
-		const controls = this.#discover()
-		const answers = new Map<string, FieldValue | undefined>()
-		for (const field of this.#document.schema.fields) {
-			const group = controls.get(field.name)
-			if (group === undefined || field.locked || this.#logical.has(field.name)) continue
-			const enabled = group.filter((control) => !this.#nativeDisabled(control))
-			if (enabled.length === 0) continue
-			if (enabled.some((control) => control.validity.badInput)) {
-				this.#unreadable.add(field.name)
-				continue
-			}
-			this.#unreadable.delete(field.name)
-			answers.set(field.name, readFormControls(field, enabled))
-		}
-		this.#controls = controls
-		this.#reading = true
-		try {
-			this.#exclusions()
-			for (const [name, value] of answers) {
-				if (this.#destroyed) break
-				const values = this.#document.values
-				const previous = Object.hasOwn(values, name) ? values[name] : undefined
-				if (
-					previous === undefined || value === undefined
-						? previous !== value
-						: !matchesValue(previous, value)
-				)
-					this.#document.fill(name, value)
-			}
-		} finally {
-			this.#reading = false
-			if (!this.#destroyed) this.#drain()
-		}
+		this.#import()
 	}
 
 	/** Rediscovers controls and projects the document into the native form. */
 	refresh(): void {
 		if (this.#destroyed) return
 		this.#unreadable.clear()
+		this.#states.clear()
+		this.#choices.clear()
 		this.#drain()
 	}
 
@@ -257,7 +234,8 @@ export class FormBinding implements FormBindingInterface {
 		this.#feedback.clear()
 		this.#presented.clear()
 		this.#names.clear()
-		this.#readings.clear()
+		this.#natives.clear()
+		this.#states.clear()
 		this.#lists.clear()
 		this.#resets.clear()
 		this.#unreadable.clear()
@@ -267,39 +245,88 @@ export class FormBinding implements FormBindingInterface {
 		this.#emitter.destroy()
 	}
 
-	#drain(preserve = false): void {
+	// A field already reported as unreadable does not refuse the edit of another field.
+	#import(edited?: string): void {
+		if (this.#destroyed || this.#reading || this.#document.status !== 'editing') return
+		const controls = this.#discover()
+		const answers = new Map<string, FieldValue | undefined>()
+		for (const field of this.#document.schema.fields) {
+			const group = controls.get(field.name)
+			if (group === undefined || field.locked || this.#logical.has(field.name)) continue
+			// A page can still prevent this click, so an event of another field does not read its choice.
+			if (edited !== undefined && edited !== field.name && this.#choices.has(field.name)) continue
+			const enabled = group.filter((control) => !this.#nativeDisabled(control))
+			if (enabled.length === 0) continue
+			if (enabled.some((control) => control.validity.badInput)) continue
+			const read = attempt(() => readFormControls(field, enabled))
+			if (read.success) answers.set(field.name, read.value)
+			else if (edited === undefined || edited === field.name || !this.#unreadable.has(field.name)) {
+				this.#unreadable.add(field.name)
+				this.#onDocument()
+				throw read.error
+			}
+		}
+		const before = this.#document.values
+		for (const name of answers.keys()) {
+			this.#unreadable.delete(name)
+			for (const control of controls.get(name) ?? [])
+				this.#states.set(control, this.#state(control))
+		}
+		this.#controls = controls
+		this.#reading = true
+		try {
+			this.#exclusions()
+			for (const [name, value] of answers) {
+				if (this.#destroyed) break
+				const values = this.#document.values
+				// A listener that filled this field after the read has the later word.
+				if (extractChanges(values, before).has(name)) continue
+				const previous = Object.hasOwn(values, name) ? values[name] : undefined
+				if (
+					previous === undefined || value === undefined
+						? previous !== value
+						: !matchesValue(previous, value)
+				)
+					this.#document.fill(name, value)
+			}
+		} finally {
+			this.#reading = false
+			if (!this.#destroyed) this.#drain()
+		}
+	}
+
+	#drain(): void {
 		if (this.#destroyed) return
-		this.#preserve = this.#preserve === false ? false : preserve
+		this.#stale = true
 		if (this.#running || this.#reading) return
 		this.#running = true
 		try {
 			for (const _ of [0, 1]) {
-				if (this.#preserve === undefined || this.#destroyed) break
-				const retaining = this.#preserve
-				this.#preserve = undefined
+				if (!this.#stale || this.#destroyed) break
+				this.#stale = false
 				this.#changed = false
 				this.#controls = this.#discover()
 				this.#releaseRemoved()
 				this.#exclusions()
 				if (this.#destroyed) break
-				this.#paint(retaining)
+				this.#paint()
 				if (!this.#destroyed && (this.#changed || !this.#notified)) {
 					this.#notified = true
 					this.#emitter.emit('render')
 				}
 			}
 		} catch (error) {
-			this.#preserve = undefined
+			this.#stale = false
 			throw isFormBindingError(error)
 				? error
 				: new FormBindingError('DOM', 'Native form projection failed', { cause: error })
 		} finally {
 			this.#running = false
-			if (this.#preserve !== undefined && !this.#destroyed && !this.#scheduled) {
+			if (this.#stale && !this.#destroyed && !this.#scheduled) {
 				this.#scheduled = true
 				queueMicrotask(() => {
 					this.#scheduled = false
-					if (!this.#destroyed) this.#onDocument(this.#preserve ?? false)
+					if (!this.#destroyed) this.#onDocument()
 				})
 			}
 		}
@@ -387,30 +414,43 @@ export class FormBinding implements FormBindingInterface {
 		}
 	}
 
-	#paint(preserve: boolean): void {
+	#paint(): void {
 		this.#attribute(this.#element, 'novalidate', '')
 		this.#attribute(
 			this.#element,
 			'aria-busy',
 			this.#document.pending === undefined ? 'false' : 'true',
 		)
-		const errors: FieldError[] = [...this.#document.errors]
+		// A rule judges the answer, which an unreadable field does not show.
+		const errors = this.#document.errors.filter(
+			(error) => error.rule === undefined || !this.#unreadable.has(error.field),
+		)
 		const values = this.#document.values
 		for (const field of this.#document.schema.fields) {
 			if (this.#destroyed) return
 			const group = this.#controls.get(field.name) ?? []
+			const held = !field.locked && this.#document.status === 'editing' && this.#edited(group)
+			// A page can prevent the click behind a held edit, so the field keeps its earlier native errors.
+			// No click leaves bad input, which the browser can leave with no event, or a pick that a read refused.
+			const kept =
+				held &&
+				!this.#unreadable.has(field.name) &&
+				!group.some((control) => control.validity.badInput)
+			const count = errors.length
 			for (const control of group) {
 				this.#metadata(field, control)
-				if (!this.#unreadable.has(field.name))
+				// A radio that joins a held group stays as it stands, because its answer unticks the edit.
+				if (!held || (!this.#states.has(control) && control.type !== 'radio'))
 					this.#value(
 						field,
 						control,
 						Object.hasOwn(values, field.name) ? values[field.name] : undefined,
-						preserve,
 					)
+				else if (!this.#states.has(control)) this.#states.set(control, this.#state(control))
 				if (this.#destroyed) return
 				this.#restoreValidity(control)
 				if (
+					!kept &&
 					!this.#document.disabled.has(field.name) &&
 					!control.validity.valid &&
 					control.willValidate
@@ -427,6 +467,8 @@ export class FormBinding implements FormBindingInterface {
 					}
 				}
 			}
+			if (kept) errors.push(...(this.#natives.get(field.name) ?? []))
+			else this.#natives.set(field.name, errors.slice(count))
 		}
 		// A `write` listener can change the map, and an ended element can present another control next.
 		for (const [control, presentation] of this.#presented) {
@@ -542,35 +584,57 @@ export class FormBinding implements FormBindingInterface {
 		}
 	}
 
-	#value(
-		field: FormField,
-		control: FormControl,
-		value: FieldValue | undefined,
-		preserve: boolean,
-	): void {
-		if (
-			preserve &&
-			!field.locked &&
-			control.ownerDocument.activeElement === control &&
-			this.#readings.has(control) &&
-			(control instanceof HTMLTextAreaElement ||
-				(control instanceof HTMLInputElement &&
-					['text', 'search', 'email', 'url', 'tel', 'password'].includes(control.type))) &&
-			control.value !== this.#readings.get(control)
-		)
-			return
+	// Reports a change that the document has not read: a control differs from the state that this binding
+	// last wrote or read there.
+	#edited(group: readonly FormControl[]): boolean {
+		// A picked radio that joins its group unticks the others.
+		if (group.some((radio) => !this.#states.has(radio) && radio.matches('[type=radio]:checked')))
+			return false
+		return group.some((control) => {
+			const before = this.#states.get(control)
+			if (before === undefined) return false
+			const state = this.#state(control)
+			const passed = new Set(state.keys()).symmetricDifference(before)
+			// The browser picks an option by itself when the page rebuilds the list around an absent pick.
+			if (control.type === 'select-one' && passed.size > 0)
+				return (
+					[...before].some(([option, picked]) => picked && !option.matches(':checked')) &&
+					![...passed].some((option) => option.matches(':checked'))
+				)
+			return [...before].some(
+				([element, value]) => state.has(element) && state.get(element) !== value,
+			)
+		})
+	}
+
+	#state(control: FormControl): ReadonlyMap<Element, string | boolean> {
+		if (control instanceof HTMLSelectElement)
+			return new Map(Array.from(control.options, (option) => [option, option.selected]))
+		if (control instanceof HTMLInputElement && ['checkbox', 'radio'].includes(control.type))
+			return new Map([[control, control.checked]])
+		if (control instanceof HTMLInputElement && control.type === 'file')
+			return new Map([
+				[control, JSON.stringify(Array.from(control.files ?? [], (file) => file.name))],
+			])
+		// Bad input leaves the text blank, so it takes a state of its own.
+		return new Map([[control, control.validity.badInput || control.value]])
+	}
+
+	#value(field: FormField, control: FormControl, value: FieldValue | undefined): void {
 		if (control instanceof HTMLInputElement && control.type === 'file') {
 			// The browser alone owns bytes. A differing saved name cannot create a FileList.
 			const names = Array.from(control.files ?? [], (file) => file.name)
-			if (names.length > 0 && (value === undefined || !matchesValue(names, value))) {
-				control.value = ''
+			const refused = names.length > 0 && (value === undefined || !matchesValue(names, value))
+			if (refused) control.value = ''
+			this.#states.set(control, this.#state(control))
+			if (refused) {
 				this.#changed = true
 				this.#emitter.emit('write', control)
 			}
 			return
 		}
 		const projected = this.#project(field, control, value)
-		this.#readings.set(control, control.value)
+		this.#states.set(control, this.#state(control))
 		const before = control instanceof HTMLSelectElement ? this.#resets.get(control) : undefined
 		if (before !== undefined && control instanceof HTMLSelectElement) this.#resets.delete(control)
 		const changed =
@@ -772,7 +836,10 @@ export class FormBinding implements FormBindingInterface {
 				this.#restoreValidity(control)
 				this.#restore(control)
 				this.#names.delete(control)
-				this.#readings.delete(control)
+				this.#states.delete(control)
+				// A picked radio takes the edit of its group with it, so the others take the document's answer.
+				if (control.matches('[type=radio]:checked'))
+					for (const other of this.#controls.get(name) ?? []) this.#states.delete(other)
 			}
 		}
 		for (const control of live) this.#names.set(control, control.name)
@@ -841,10 +908,10 @@ export class FormBinding implements FormBindingInterface {
 			)
 	}
 
-	#onDocument(preserve = false): void {
+	#onDocument(): void {
 		if (this.#destroyed) return
 		try {
-			this.#drain(preserve)
+			this.#drain()
 		} catch (error) {
 			this.#emitter.emit('error', error)
 		}
@@ -852,6 +919,8 @@ export class FormBinding implements FormBindingInterface {
 
 	#onFill(name: string): void {
 		this.#unreadable.delete(name)
+		this.#choices.delete(name)
+		for (const control of this.#controls.get(name) ?? []) this.#states.delete(control)
 		this.#onState()
 	}
 
@@ -879,6 +948,8 @@ export class FormBinding implements FormBindingInterface {
 		this.#logical.clear()
 		this.#excluded.clear()
 		this.#unreadable.clear()
+		this.#states.clear()
+		this.#choices.clear()
 		for (const name of this.#document.disabled) this.#logical.add(name)
 		this.#onState()
 	}
@@ -915,10 +986,26 @@ export class FormBinding implements FormBindingInterface {
 		)
 			return
 		try {
-			this.read()
+			this.#import(control.name)
 		} catch (error) {
 			this.#emitter.emit('error', error)
 		}
+	}
+
+	// The browser undoes a prevented click after its listeners, over an answer that one of them wrote.
+	#onChoice(event: MouseEvent): void {
+		const control = event.target
+		if (
+			!(control instanceof HTMLInputElement) ||
+			!['checkbox', 'radio'].includes(control.type) ||
+			control.form !== this.#element
+		)
+			return
+		const name = control.name
+		this.#choices.add(name)
+		setTimeout(() => {
+			if (!this.#choices.delete(name) && event.defaultPrevented) this.#onFill(name)
+		}, 0)
 	}
 
 	#onClick(event: MouseEvent): void {
