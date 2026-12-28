@@ -1289,6 +1289,47 @@ describe('native binding', () => {
 		}
 	})
 
+	it.each<readonly [name: string, act: (select: HTMLSelectElement) => void]>([
+		['drops its groups', (select) => select.replaceChildren(...select.options)],
+		[
+			'builds its groups again',
+			(select) => {
+				const options = [...select.options].reverse()
+				select.replaceChildren(
+					...options.map((option) => {
+						const group = document.createElement('optgroup')
+						group.append(option)
+						return group
+					}),
+				)
+			},
+		],
+		[
+			'replaces one group by its options',
+			(select) => {
+				const group = requireValue(select.querySelector('optgroup'))
+				group.replaceWith(...group.children)
+			},
+		],
+	])('answers a select of groups when a page %s', async (_name, act) => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [{ name: 'from', control: 'select', open: true, choices: [], default: 'bergen' }],
+			},
+			'<form><select name="from"><optgroup label="Norway"><option>bergen</option><option>oslo</option></optgroup><optgroup label="Latvia"><option>riga</option></optgroup></select></form>',
+		)
+		try {
+			const select = requireValue(fixture.element.querySelector('select'))
+			act(select)
+			await waitForDelay()
+			expect(select.value).toBe('bergen')
+			fixture.binding.read()
+			expect(fixture.document.values.from).toBe('bergen')
+		} finally {
+			fixture.destroy()
+		}
+	})
+
 	it('keeps a pick beside an earlier option that a page listener removes', async () => {
 		const fixture = createNativeFormFixture(
 			{ fields: [{ name: 'plan', control: 'select', open: true, choices: [] }] },

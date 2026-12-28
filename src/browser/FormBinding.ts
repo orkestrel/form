@@ -914,14 +914,11 @@ export class FormBinding implements FormBindingInterface {
 	// The browser picks an option by itself while a page moves the options of a list, so the list takes
 	// the document's answer.
 	#onMutation(records: readonly MutationRecord[]): void {
-		for (const { target, removedNodes } of records) {
-			const select = target instanceof Element ? target.closest('select') : null
-			if (
-				select?.type === 'select-one' &&
-				Array.from(removedNodes).some((node) => select.contains(node))
-			)
-				this.#states.delete(select)
-		}
+		for (const { removedNodes } of records)
+			for (const node of removedNodes) {
+				const select = node.parentElement?.closest('select')
+				if (select?.type === 'select-one') this.#states.delete(select)
+			}
 		this.#onDocument()
 	}
 
