@@ -14,7 +14,7 @@ import {
 	readLabelText,
 	readNativeMessages,
 } from '@src/browser'
-import { auditSchema, createForm, matchesField } from '@src/core'
+import { auditSchema, createForm, evaluateField, matchesField } from '@src/core'
 import { describe, expect, it } from 'vitest'
 import { userEvent } from 'vitest/browser'
 import { captureError, createRecorder, requireValue } from '@orkestrel/test'
@@ -128,16 +128,29 @@ describe('native readers', () => {
 			expect(readNativeMessages(count, [], 'Enter an even number from 5 up.')).toStrictEqual([
 				'Enter an even number from 5 up.',
 			])
+			const fieldErrors = evaluateField(
+				{
+					control: 'number',
+					name: 'count',
+					message: 'Enter an even number from 5 up.',
+					rule: { minimum: 5, step: 2 },
+				},
+				2,
+				{},
+			)
+			expect(fieldErrors).toStrictEqual([
+				{ field: 'count', message: 'Enter an even number from 5 up.', rule: 'minimum' },
+			])
+			expect(
+				readNativeMessages(count, fieldErrors, 'Enter an even number from 5 up.'),
+			).toStrictEqual([])
 			expect(
 				readNativeMessages(
 					count,
-					[
-						{ field: 'count', rule: 'minimum', message: 'Enter an even number from 5 up.' },
-						{ field: 'count', rule: 'step', message: 'Enter an even number from 5 up.' },
-					],
+					[{ field: 'count', message: 'Custom refusal.' }],
 					'Enter an even number from 5 up.',
 				),
-			).toStrictEqual([])
+			).toStrictEqual(['Enter an even number from 5 up.'])
 
 			count.setCustomValidity('Authored refusal')
 			expect(readNativeMessages(count, [], 'Enter an even number from 5 up.')).toStrictEqual([

@@ -1,4 +1,4 @@
-import type { FieldRule } from '@src/core'
+import type { FieldRule, FormField } from '@src/core'
 import type { MatrixCase } from '@orkestrel/test'
 import { createFormBinding, readForm } from '@src/browser'
 import { createForm } from '@src/core'
@@ -485,6 +485,11 @@ describe('sentence decision matrix', () => {
 		probe.value = '3'
 		const platformStep = probe.validationMessage
 
+		const boxProbe = document.createElement('input')
+		boxProbe.type = 'checkbox'
+		boxProbe.required = true
+		const platformRequired = boxProbe.validationMessage
+
 		const wordsMap = new Map<string, string>([
 			['Enter a valid count.', 'sentence'],
 			['At least 5.', 'override'],
@@ -492,6 +497,7 @@ describe('sentence decision matrix', () => {
 			['Must be at least 5', 'default'],
 			['Must be at least 5 | Must be an integer', 'default'],
 			[platformStep, 'native'],
+			[`${platformRequired} | ${platformRequired}`, 'native'],
 			['At least 5. | Use a permitted value for this step', 'override-and-native'],
 			['Must be at least 5 | Use a permitted value for this step', 'default-and-native'],
 			['Own custom words.', 'own'],
@@ -506,14 +512,27 @@ describe('sentence decision matrix', () => {
 			['custom', { custom: () => 'Own custom words.' }],
 		])
 
-		const attrsByFailure = new Map<string, string>([
-			['one-rule', ''],
-			['two-rules', ' step="any"'],
-			['native', ' step="2"'],
-			['rule-and-native', ' min="5" step="2"'],
-			['custom', ''],
-			['invalidate', ''],
-			['authored', ''],
+		const markupByFailure = new Map<string, string>([
+			['one-rule', '<form><input name="count" type="number"><div data-summary></div></form>'],
+			[
+				'two-rules',
+				'<form><input name="count" type="number" step="any"><div data-summary></div></form>',
+			],
+			[
+				'native',
+				'<form><input name="count" type="number" step="2"><div data-summary></div></form>',
+			],
+			[
+				'native-group',
+				'<form><input name="count" type="checkbox" value="a" required><input name="count" type="checkbox" value="b" required><div data-summary></div></form>',
+			],
+			[
+				'rule-and-native',
+				'<form><input name="count" type="number" min="5" step="2"><div data-summary></div></form>',
+			],
+			['custom', '<form><input name="count" type="number"><div data-summary></div></form>'],
+			['invalidate', '<form><input name="count" type="number"><div data-summary></div></form>'],
+			['authored', '<form><input name="count" type="number"><div data-summary></div></form>'],
 		])
 
 		const valueByFailure = new Map<string, number>([
@@ -530,26 +549,33 @@ describe('sentence decision matrix', () => {
 		for (const subject of SENTENCE_SUBJECTS) {
 			const source = String(subject.source)
 			const failure = String(subject.failure)
-			const attrs = attrsByFailure.get(failure) ?? ''
 			const rule = rulesByFailure.get(failure)
-			const fixture = createMarkupForm(
-				`<form><input name="count" type="number"${attrs}><div data-summary></div></form>`,
-			)
+			const fixture = createMarkupForm(requireValue(markupByFailure.get(failure)))
 			const summary = requireValue(fixture.element.querySelector<HTMLElement>('[data-summary]'))
-			const model = createForm(
-				{
-					fields: [
-						{
+			const seed = valueByFailure.get(failure)
+			const field: FormField =
+				failure === 'native-group'
+					? {
+							control: 'checkbox',
+							name: 'count',
+							label: 'Count',
+							choices: [
+								{ value: 'a', label: 'A' },
+								{ value: 'b', label: 'B' },
+							],
+							...(source === 'message' ? { message: 'Enter a valid count.' } : {}),
+						}
+					: {
 							control: 'number',
 							name: 'count',
 							label: 'Count',
 							...(source === 'message' ? { message: 'Enter a valid count.' } : {}),
 							...(rule === undefined ? {} : { rule }),
-						},
-					],
-				},
+						}
+			const model = createForm(
+				{ fields: [field] },
 				{
-					values: { count: requireValue(valueByFailure.get(failure)) },
+					...(seed === undefined ? {} : { values: { count: seed } }),
 					...(source === 'messages'
 						? { messages: { minimum: 'At least {limit}.', integer: 'Whole number only.' } }
 						: {}),
@@ -580,11 +606,11 @@ describe('sentence decision matrix', () => {
 				const summaryLines = Array.from(summary.querySelectorAll('li'), (entry) =>
 					(entry.textContent ?? '').replace(/^Count: /u, ''),
 				)
-				expect(summaryLines).toStrictEqual(feedbackLines)
+				expect([...new Set(summaryLines)]).toStrictEqual(feedbackLines)
 
-				const words = wordsMap.get(feedbackLines.join(' | ')) ?? 'unexpected'
+				const words = wordsMap.get(summaryLines.join(' | ')) ?? 'unexpected'
 				const times =
-					feedbackLines.length === 1 ? 'one' : feedbackLines.length === 2 ? 'two' : 'unexpected'
+					summaryLines.length === 1 ? 'one' : summaryLines.length === 2 ? 'two' : 'unexpected'
 				cases.push({
 					label: `${source}/${failure}`,
 					subject,

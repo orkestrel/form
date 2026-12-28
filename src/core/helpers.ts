@@ -244,7 +244,7 @@ export function evaluateField(
 ): readonly FieldError[] {
 	const errors: FieldError[] = []
 	const rule = field.rule
-	const hasSentence = field.message !== undefined && field.message !== ''
+	const worded = field.message !== undefined && field.message !== ''
 
 	if (value === undefined || (field.control === 'list' && isArray(value) && value.length === 0)) {
 		if (rule?.required === true && appliesRule(field.control, 'required')) {
@@ -297,13 +297,13 @@ export function evaluateField(
 		'integer',
 	]
 	for (const constraint of constraints) {
-		if (!appliesRule(field.control, constraint)) continue
+		if (field.control === 'number' || !appliesRule(field.control, constraint)) continue
 		for (const entry of entries) {
 			const failed = failsTextRule(rule, constraint, entry)
 			if (failed) {
 				const error = createFieldError(field, constraint, undefined, messages)
 				errors.push(
-					field.control === 'list' && !hasSentence
+					field.control === 'list' && !worded
 						? Object.freeze({ ...error, message: `${JSON.stringify(entry)}: ${error.message}` })
 						: error,
 				)
@@ -321,7 +321,7 @@ export function evaluateField(
 		errors.push(createFieldError(field, 'integer', undefined, messages))
 	}
 
-	const reported = hasSentence ? errors.slice(0, 1) : errors
+	const reported = worded ? errors.slice(0, 1) : errors
 
 	if (rule.custom !== undefined) {
 		const result = rule.custom(value, values)

@@ -197,7 +197,7 @@ export interface FieldError {
  * {@link FormOptions.messages} and the default copy, is used verbatim with no `{limit}`
  * substitution and no entry prefix, and a field that declares it reports its first failed named
  * rule alone. A {@link FieldRule.custom} validator and {@link FormInterface.invalidate} keep
- * their own words.
+ * their own words. An empty `message` counts as none.
  */
 export interface FieldBase {
 	readonly name: string
@@ -308,7 +308,8 @@ export interface CheckboxField extends FieldBase {
  * @remarks
  * `required` requires at least one entry. `minimum` and `maximum` count entries.
  * `pattern`, `email`, `url`, `integer`, and `alphanumeric` check each entry and name
- * the failing value in its message. `custom` checks the whole list. Duplicates are retained.
+ * the failing value in its message, unless the field declares a `message`. `custom` checks the
+ * whole list. Duplicates are retained.
  *
  * @example
  * ```ts

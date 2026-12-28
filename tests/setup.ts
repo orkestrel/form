@@ -1067,6 +1067,7 @@ export const SENTENCE_AXES: Readonly<Record<string, readonly string[]>> = Object
 		'one-rule',
 		'two-rules',
 		'native',
+		'native-group',
 		'rule-and-native',
 		'custom',
 		'invalidate',

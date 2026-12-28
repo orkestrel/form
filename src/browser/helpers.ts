@@ -111,8 +111,9 @@ export function matchesNativeNumber(control: FormControl, value: FieldValue | un
  * Reads native constraint messages not already reported by document rules.
  * @param control - The native control with binding-owned custom validity removed.
  * @param errors - The document's reported failures.
- * @param message - The field's own sentence, which replaces the copy of every native constraint
- *   and of bad input, one time. Authored custom validity keeps its exact text.
+ * @param message - The field's own message, returned one time for a failed native constraint or
+ *   bad input where no named rule of the field is reported. Authored custom validity keeps its
+ *   exact text.
  * @returns Uncovered constraint messages, preserving authored custom validity.
  * @remarks
  * A lone native failure retains platform copy. Competing failures use constraint-specific
@@ -130,9 +131,8 @@ export function readNativeMessages(
 	errors: readonly FieldError[],
 	message?: string,
 ): readonly string[] {
-	const rules = new Set(
-		errors.filter((error) => error.field === control.name).map((error) => error.rule),
-	)
+	const fieldErrors = errors.filter((error) => error.field === control.name)
+	const rules = new Set(fieldErrors.map((error) => error.rule))
 	const validity = control.validity
 	const failures = new Map<FieldRuleName, string>()
 	if (validity.valueMissing) failures.set('required', formatMessage('required'))
@@ -152,10 +152,11 @@ export function readNativeMessages(
 	}
 	const messages: string[] = []
 	if (validity.customError) messages.push(control.validationMessage)
-	const sentence = message !== undefined && message !== '' ? message : undefined
-	if (sentence !== undefined) {
-		if (validity.badInput || [...failures.keys()].some((rule) => !rules.has(rule))) {
-			messages.push(sentence)
+	const own = message === '' ? undefined : message
+	if (own !== undefined) {
+		const named = fieldErrors.some((error) => error.rule !== undefined)
+		if (!named && (validity.badInput || failures.size > 0)) {
+			messages.push(own)
 		}
 		return messages
 	}

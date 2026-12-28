@@ -905,6 +905,17 @@ describe('evaluateField', () => {
 			{ field: 'to', message: '"bad": Must be a valid email address', rule: 'email' },
 		])
 	})
+
+	it('reports integer one time when a number field receives a string value', () => {
+		const field: FormField = { control: 'number', name: 'count', rule: { integer: true } }
+
+		expect(evaluateField(field, '4.2', {})).toStrictEqual([
+			{ field: 'count', message: 'Must be an integer', rule: 'integer' },
+		])
+		expect(evaluateField(field, '42', {})).toStrictEqual([
+			{ field: 'count', message: 'Must be an integer', rule: 'integer' },
+		])
+	})
 })
 
 describe('form helpers', () => {

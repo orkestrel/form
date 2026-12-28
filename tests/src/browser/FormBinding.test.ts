@@ -2224,4 +2224,65 @@ describe('native binding', () => {
 			fixture.destroy()
 		}
 	})
+
+	it('keeps both native summary lines for two required checkboxes without a message or with an empty message', () => {
+		const plain = createNativeFormFixture(
+			{
+				fields: [
+					{
+						name: 'topics',
+						label: 'Topics',
+						control: 'checkbox',
+						choices: [
+							{ value: 'a', label: 'A' },
+							{ value: 'b', label: 'B' },
+						],
+					},
+				],
+			},
+			'<form><input type="checkbox" name="topics" value="a" required><input type="checkbox" name="topics" value="b" required><div data-summary></div></form>',
+		)
+		plain.binding.destroy()
+		const plainSummary = requireValue(plain.element.querySelector<HTMLElement>('[data-summary]'))
+		const plainBinding = createFormBinding(plain.element, plain.document, {
+			summary: plainSummary,
+		})
+		try {
+			plain.document.touch('topics')
+			expect(plainSummary.querySelectorAll('li')).toHaveLength(2)
+		} finally {
+			plainBinding.destroy()
+			plain.destroy()
+		}
+
+		const blank = createNativeFormFixture(
+			{
+				fields: [
+					{
+						name: 'topics',
+						label: 'Topics',
+						control: 'checkbox',
+						message: '',
+						choices: [
+							{ value: 'a', label: 'A' },
+							{ value: 'b', label: 'B' },
+						],
+					},
+				],
+			},
+			'<form><input type="checkbox" name="topics" value="a" required><input type="checkbox" name="topics" value="b" required><div data-summary></div></form>',
+		)
+		blank.binding.destroy()
+		const blankSummary = requireValue(blank.element.querySelector<HTMLElement>('[data-summary]'))
+		const blankBinding = createFormBinding(blank.element, blank.document, {
+			summary: blankSummary,
+		})
+		try {
+			blank.document.touch('topics')
+			expect(blankSummary.querySelectorAll('li')).toHaveLength(2)
+		} finally {
+			blankBinding.destroy()
+			blank.destroy()
+		}
+	})
 })
