@@ -192,11 +192,18 @@ export interface FieldError {
  * `meta` is a bounded JSON carrier for whatever the schema declines to model. Evaluation never
  * reads it, no rule sees it, and it round-trips verbatim through serialization. This package
  * defines no key in it, so every key belongs to the host.
+ *
+ * `message` is the one sentence the field reports for a failed named rule. It outranks
+ * {@link FormOptions.messages} and the default copy, is used verbatim with no `{limit}`
+ * substitution and no entry prefix, and a field that declares it reports its first failed named
+ * rule alone. A {@link FieldRule.custom} validator and {@link FormInterface.invalidate} keep
+ * their own words.
  */
 export interface FieldBase {
 	readonly name: string
 	readonly label?: string
 	readonly help?: string
+	readonly message?: string
 	readonly group?: string
 	readonly hidden?: boolean
 	readonly disabled?: boolean
@@ -451,7 +458,8 @@ export type FormEventMap = {
  * Describes how to check a schema against a set of answers.
  *
  * @remarks
- * `messages` replaces the default message of a rule, keyed by {@link FieldRuleName}.
+ * `messages` replaces the default message of a rule, keyed by {@link FieldRuleName}, for each
+ * field that declares no {@link FieldBase.message}.
  *
  * `disabled` names the fields to leave out of the check. It replaces the schema's own
  * {@link FieldBase.disabled} declarations rather than adding to them, because a live form's
@@ -476,8 +484,9 @@ export interface EvaluationOptions {
  *
  * @remarks
  * `on` wires listeners at construction and `error` receives any throw from one of them.
- * `values` seeds the answers, overriding each field's declared default. `messages` replaces
- * the default message of a rule, keyed by {@link FieldRuleName}.
+ * `values` seeds the answers, overriding each field's declared default. `messages` replaces the
+ * default message of a rule, keyed by {@link FieldRuleName}, for each field that declares no
+ * {@link FieldBase.message}.
  *
  * @example
  * ```ts

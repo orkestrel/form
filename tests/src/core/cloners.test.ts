@@ -138,4 +138,24 @@ describe('form cloners', () => {
 		expect(Object.isFrozen(clone.fields)).toBe(true)
 		expect(clone.fields[0]?.meta).toEqual({ nested: { label: 'Original' } })
 	})
+
+	it('preserves field message through cloneFormField, cloneFormSchema, and Form', () => {
+		const field: FormField = {
+			control: 'text',
+			name: 'vessel',
+			message: 'Enter the name of the vessel.',
+			rule: { required: true },
+		}
+		const blank: FormField = { control: 'text', name: 'email', message: '' }
+		const clonedField = cloneFormField(field)
+		const clonedSchema = cloneFormSchema({ fields: [field, blank] })
+		const form = new Form({ fields: [field, blank] })
+
+		expect(clonedField.message).toBe('Enter the name of the vessel.')
+		expect(clonedSchema.fields[0]?.message).toBe('Enter the name of the vessel.')
+		expect(clonedSchema.fields[1]?.message).toBe('')
+		expect(form.field('vessel')?.message).toBe('Enter the name of the vessel.')
+		expect(form.field('email')?.message).toBe('')
+		form.destroy()
+	})
 })

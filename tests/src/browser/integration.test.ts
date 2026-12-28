@@ -1,3 +1,4 @@
+import type { FieldRule } from '@src/core'
 import type { MatrixCase } from '@orkestrel/test'
 import { createFormBinding, readForm } from '@src/browser'
 import { createForm } from '@src/core'
@@ -22,6 +23,7 @@ import formMatrixMarkdown from '../../fixtures/matrices/form.md?raw'
 import presentationMatrixMarkdown from '../../fixtures/matrices/presentation.md?raw'
 import projectionMatrixMarkdown from '../../fixtures/matrices/projection.md?raw'
 import refusalMatrixMarkdown from '../../fixtures/matrices/refusal.md?raw'
+import sentenceMatrixMarkdown from '../../fixtures/matrices/sentence.md?raw'
 import {
 	BROWSER_MATRIX_SUBJECTS,
 	PRESENTATION_SUBJECTS,
@@ -29,6 +31,8 @@ import {
 	PROJECTION_SUBJECTS,
 	REFUSAL_AXES,
 	REFUSAL_SUBJECTS,
+	SENTENCE_AXES,
+	SENTENCE_SUBJECTS,
 	validateViewName,
 } from '../../setup.js'
 import {
@@ -458,5 +462,163 @@ describe('refusal decision matrix', () => {
 		expect(
 			scanMatrixIdle(matrix, withoutDirect, 'ruled').map((finding) => finding.id),
 		).toStrictEqual(['refusal-22'])
+	})
+})
+
+describe('sentence decision matrix', () => {
+	const matrix = parseMatrix('sentence', sentenceMatrixMarkdown)
+
+	it('passes structural validation, axis coverage, silence, idle checks, and real browser parity', () => {
+		expect(scanMatrix(matrix)).toStrictEqual([])
+		for (const [axis, values] of Object.entries(SENTENCE_AXES)) {
+			expect(scanMatrixUnlisted(matrix, axis, values)).toStrictEqual([])
+		}
+		for (const outcome of ['words', 'times']) {
+			expect(scanMatrixSilent(matrix, SENTENCE_SUBJECTS, outcome, 'ruled')).toStrictEqual([])
+		}
+		expect(scanMatrixIdle(matrix, SENTENCE_SUBJECTS, 'ruled')).toStrictEqual([])
+		expect(scanMatrixIdle(matrix, SENTENCE_SUBJECTS, 'today')).toStrictEqual([])
+
+		const probe = document.createElement('input')
+		probe.type = 'number'
+		probe.step = '2'
+		probe.value = '3'
+		const platformStep = probe.validationMessage
+
+		const wordsMap = new Map<string, string>([
+			['Enter a valid count.', 'sentence'],
+			['At least 5.', 'override'],
+			['At least 5. | Whole number only.', 'override'],
+			['Must be at least 5', 'default'],
+			['Must be at least 5 | Must be an integer', 'default'],
+			[platformStep, 'native'],
+			['At least 5. | Use a permitted value for this step', 'override-and-native'],
+			['Must be at least 5 | Use a permitted value for this step', 'default-and-native'],
+			['Own custom words.', 'own'],
+			['Own server words.', 'own'],
+			['Own authored words.', 'own'],
+		])
+
+		const rulesByFailure = new Map<string, FieldRule>([
+			['one-rule', { minimum: 5 }],
+			['two-rules', { minimum: 5, integer: true }],
+			['rule-and-native', { minimum: 5 }],
+			['custom', { custom: () => 'Own custom words.' }],
+		])
+
+		const attrsByFailure = new Map<string, string>([
+			['one-rule', ''],
+			['two-rules', ' step="any"'],
+			['native', ' step="2"'],
+			['rule-and-native', ' min="5" step="2"'],
+			['custom', ''],
+			['invalidate', ''],
+			['authored', ''],
+		])
+
+		const valueByFailure = new Map<string, number>([
+			['one-rule', 2],
+			['two-rules', 2.5],
+			['native', 3],
+			['rule-and-native', 2],
+			['custom', 6],
+			['invalidate', 6],
+			['authored', 6],
+		])
+
+		const cases: MatrixCase[] = []
+		for (const subject of SENTENCE_SUBJECTS) {
+			const source = String(subject.source)
+			const failure = String(subject.failure)
+			const attrs = attrsByFailure.get(failure) ?? ''
+			const rule = rulesByFailure.get(failure)
+			const fixture = createMarkupForm(
+				`<form><input name="count" type="number"${attrs}><div data-summary></div></form>`,
+			)
+			const summary = requireValue(fixture.element.querySelector<HTMLElement>('[data-summary]'))
+			const model = createForm(
+				{
+					fields: [
+						{
+							control: 'number',
+							name: 'count',
+							label: 'Count',
+							...(source === 'message' ? { message: 'Enter a valid count.' } : {}),
+							...(rule === undefined ? {} : { rule }),
+						},
+					],
+				},
+				{
+					values: { count: requireValue(valueByFailure.get(failure)) },
+					...(source === 'messages'
+						? { messages: { minimum: 'At least {limit}.', integer: 'Whole number only.' } }
+						: {}),
+				},
+			)
+			const binding = createFormBinding(fixture.element, model, { summary })
+			try {
+				const input = readNativeInput(fixture.host, 'count')
+				new Map<string, () => void>([
+					[
+						'invalidate',
+						() => {
+							model.invalidate('count', 'Own server words.')
+						},
+					],
+					[
+						'authored',
+						() => {
+							input.setCustomValidity('Own authored words.')
+							binding.refresh()
+						},
+					],
+				]).get(failure)?.()
+				model.touch('count')
+
+				const feedback = requireValue(fixture.host.querySelector('[data-form-feedback="count"]'))
+				const feedbackLines = (feedback.textContent ?? '').split('\n').filter((line) => line !== '')
+				const summaryLines = Array.from(summary.querySelectorAll('li'), (entry) =>
+					(entry.textContent ?? '').replace(/^Count: /u, ''),
+				)
+				expect(summaryLines).toStrictEqual(feedbackLines)
+
+				const words = wordsMap.get(feedbackLines.join(' | ')) ?? 'unexpected'
+				const times =
+					feedbackLines.length === 1 ? 'one' : feedbackLines.length === 2 ? 'two' : 'unexpected'
+				cases.push({
+					label: `${source}/${failure}`,
+					subject,
+					observed: { words, times },
+				})
+			} finally {
+				binding.destroy()
+				model.destroy()
+				fixture.destroy()
+			}
+		}
+
+		const distinct = filterMatrixDistinct(cases)
+		expect(distinct.length).toBe(cases.length)
+		expect(scanMatrixCases(matrix, distinct, 'ruled')).toStrictEqual([])
+		expect(scanMatrixCases(matrix, distinct, 'today')).toStrictEqual([])
+	})
+
+	it('catches a dropped row, a conflicting row, an unlisted axis value, and an unreached row', () => {
+		const dropped = dropMatrixRow(matrix, 'sentence-1')
+		const conflicted = appendMatrixConflict(matrix, 'sentence-1', 'times', 'two')
+		const withoutAuthored = SENTENCE_SUBJECTS.filter((subject) => subject.failure !== 'authored')
+		const withoutDefaultNative = SENTENCE_SUBJECTS.filter(
+			(subject) => !(subject.source === 'default' && subject.failure === 'rule-and-native'),
+		)
+
+		expect(scanMatrixSilent(dropped, SENTENCE_SUBJECTS, 'words', 'ruled').length).toBeGreaterThan(0)
+		expect(scanMatrix(conflicted).some((finding) => finding.rule === 'conflict')).toBe(true)
+		expect(
+			scanMatrixUnlisted(matrix, 'source', ['unlisted_source']).map((finding) => finding.id),
+		).toStrictEqual(['unlisted_source'])
+		expect(
+			scanMatrixIdle(matrix, withoutDefaultNative, 'ruled').map((finding) => finding.id),
+		).toStrictEqual(['sentence-8'])
+		expect(scanMatrixIdle(matrix, withoutAuthored, 'ruled')).toStrictEqual([])
 	})
 })

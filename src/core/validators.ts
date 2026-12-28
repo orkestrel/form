@@ -138,6 +138,8 @@ export function isFormField(input: unknown): input is FormField {
 		const label = hasLabel ? input.label : undefined
 		const hasHelp = Object.hasOwn(input, 'help')
 		const help = hasHelp ? input.help : undefined
+		const hasMessage = Object.hasOwn(input, 'message')
+		const message = hasMessage ? input.message : undefined
 		const hasGroup = Object.hasOwn(input, 'group')
 		const group = hasGroup ? input.group : undefined
 		const hasHidden = Object.hasOwn(input, 'hidden')
@@ -155,6 +157,7 @@ export function isFormField(input: unknown): input is FormField {
 			!isString(name) ||
 			(hasLabel && !isString(label)) ||
 			(hasHelp && !isString(help)) ||
+			(hasMessage && !isString(message)) ||
 			(hasGroup && !isString(group)) ||
 			(hasHidden && !isBoolean(hidden)) ||
 			(hasDisabled && !isBoolean(disabled)) ||

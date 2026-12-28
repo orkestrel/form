@@ -110,6 +110,26 @@ describe('structural guards', () => {
 		expect(isFormField({ control: 'text', name: 'name', help: undefined })).toBe(false)
 	})
 
+	it('accepts a string message including an empty string on any field', () => {
+		expect(
+			isFormField({ control: 'text', name: 'vessel', message: 'Enter the name of the vessel.' }),
+		).toBe(true)
+		expect(isFormField({ control: 'text', name: 'vessel', message: '' })).toBe(true)
+		expect(
+			isFormField({
+				control: 'list',
+				name: 'to',
+				message: 'Enter valid email addresses.',
+			}),
+		).toBe(true)
+	})
+
+	it('refuses a non-string or explicitly undefined message on a field', () => {
+		expect(isFormField({ control: 'text', name: 'vessel', message: 42 })).toBe(false)
+		expect(isFormField({ control: 'text', name: 'vessel', message: null })).toBe(false)
+		expect(isFormField({ control: 'text', name: 'vessel', message: undefined })).toBe(false)
+	})
+
 	it('keeps value guards budget-free while control matching enforces the string ceiling', () => {
 		const value = 'x'.repeat(STRING_LIMIT + 1)
 

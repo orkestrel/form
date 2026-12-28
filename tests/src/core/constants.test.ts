@@ -62,6 +62,14 @@ describe('core constants', () => {
 		expect(Object.isFrozen(FIELD_KEYS)).toBe(true)
 	})
 
+	it('includes message directly after help in FIELD_BASE_KEYS and every control key list', () => {
+		const helpIndex = FIELD_BASE_KEYS.indexOf('help')
+
+		expect(helpIndex).toBeGreaterThan(-1)
+		expect(FIELD_BASE_KEYS[helpIndex + 1]).toBe('message')
+		expect(FIELD_CONTROLS.every((control) => FIELD_KEYS[control].includes('message'))).toBe(true)
+	})
+
 	it('provides a frozen message for every named rule', () => {
 		expect(Object.keys(RULE_MESSAGES).sort()).toStrictEqual([
 			'alphanumeric',

@@ -111,6 +111,8 @@ export function matchesNativeNumber(control: FormControl, value: FieldValue | un
  * Reads native constraint messages not already reported by document rules.
  * @param control - The native control with binding-owned custom validity removed.
  * @param errors - The document's reported failures.
+ * @param message - The field's own sentence, which replaces the copy of every native constraint
+ *   and of bad input, one time. Authored custom validity keeps its exact text.
  * @returns Uncovered constraint messages, preserving authored custom validity.
  * @remarks
  * A lone native failure retains platform copy. Competing failures use constraint-specific
@@ -126,6 +128,7 @@ export function matchesNativeNumber(control: FormControl, value: FieldValue | un
 export function readNativeMessages(
 	control: FormControl,
 	errors: readonly FieldError[],
+	message?: string,
 ): readonly string[] {
 	const rules = new Set(
 		errors.filter((error) => error.field === control.name).map((error) => error.rule),
@@ -149,10 +152,17 @@ export function readNativeMessages(
 	}
 	const messages: string[] = []
 	if (validity.customError) messages.push(control.validationMessage)
+	const sentence = message !== undefined && message !== '' ? message : undefined
+	if (sentence !== undefined) {
+		if (validity.badInput || [...failures.keys()].some((rule) => !rules.has(rule))) {
+			messages.push(sentence)
+		}
+		return messages
+	}
 	const lone = failures.size + Number(validity.customError) + Number(validity.badInput) === 1
 	if (validity.badInput) messages.push(lone ? control.validationMessage : 'Enter a valid value')
-	for (const [rule, message] of failures) {
-		if (!rules.has(rule)) messages.push(lone ? control.validationMessage : message)
+	for (const [rule, text] of failures) {
+		if (!rules.has(rule)) messages.push(lone ? control.validationMessage : text)
 	}
 	return messages
 }

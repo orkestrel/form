@@ -415,8 +415,11 @@ export class FormBinding implements FormBindingInterface {
 					!control.validity.valid &&
 					control.willValidate
 				) {
-					for (const message of readNativeMessages(control, this.#document.errors))
-						errors.push({ field: field.name, message })
+					for (const message of readNativeMessages(control, this.#document.errors, field.message)) {
+						if (!errors.some((error) => error.field === field.name && error.message === message)) {
+							errors.push({ field: field.name, message })
+						}
+					}
 				}
 			}
 		}

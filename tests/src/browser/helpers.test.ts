@@ -116,6 +116,68 @@ describe('native readers', () => {
 		).not.toEqual([])
 	})
 
+	it('returns the field sentence one time for native constraints and bad input beside authored custom validity', async () => {
+		const fixture = createMarkupForm(
+			'<form><input name="count" type="number" min="5" step="2"><input name="age" type="number" min="5"></form>',
+		)
+		try {
+			const count = readNativeInput(fixture.host, 'count')
+			count.value = '2'
+			expect(count.validity.rangeUnderflow).toBe(true)
+			expect(count.validity.stepMismatch).toBe(true)
+			expect(readNativeMessages(count, [], 'Enter an even number from 5 up.')).toStrictEqual([
+				'Enter an even number from 5 up.',
+			])
+			expect(
+				readNativeMessages(
+					count,
+					[
+						{ field: 'count', rule: 'minimum', message: 'Enter an even number from 5 up.' },
+						{ field: 'count', rule: 'step', message: 'Enter an even number from 5 up.' },
+					],
+					'Enter an even number from 5 up.',
+				),
+			).toStrictEqual([])
+
+			count.setCustomValidity('Authored refusal')
+			expect(readNativeMessages(count, [], 'Enter an even number from 5 up.')).toStrictEqual([
+				'Authored refusal',
+				'Enter an even number from 5 up.',
+			])
+
+			count.value = '7'
+			expect(count.validity.rangeUnderflow).toBe(false)
+			expect(count.validity.stepMismatch).toBe(false)
+			expect(readNativeMessages(count, [], 'Enter an even number from 5 up.')).toStrictEqual([
+				'Authored refusal',
+			])
+
+			const age = readNativeInput(fixture.host, 'age')
+			await userEvent.click(age)
+			await userEvent.keyboard('-')
+			expect(age.validity.badInput).toBe(true)
+			expect(readNativeMessages(age, [], 'Enter a whole number.')).toStrictEqual([
+				'Enter a whole number.',
+			])
+		} finally {
+			fixture.destroy()
+		}
+	})
+
+	it('falls back from an empty message in readNativeMessages to platform and constraint copy', () => {
+		const input = document.createElement('input')
+		input.name = 'count'
+		input.type = 'number'
+		input.min = '5'
+		input.step = '2'
+		input.value = '2'
+
+		expect(readNativeMessages(input, [], '')).toStrictEqual([
+			'Must be at least 5',
+			'Use a permitted value for this step',
+		])
+	})
+
 	it('admits only password and text inputs for a password field', () => {
 		const input = document.createElement('input')
 		expect(matchesFormControls({ name: 'secret', control: 'password' }, [input])).toBe(true)

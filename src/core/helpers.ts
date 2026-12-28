@@ -231,7 +231,8 @@ export function appliesRule(control: FieldControl, rule: FieldRuleName): boolean
  * @param value - The current value, or absence.
  * @param values - Every value available to a custom rule.
  * @param messages - Optional rule-specific message replacements.
- * @returns Every failure in rule order.
+ * @returns Every failure in rule order; for a field that declares `message`, its first named-rule
+ *   failure alone, then its `custom` failure.
  * @throws Thrown when a {@link FieldValidator} supplied through {@link FieldRule.custom} throws:
  *   its own value escapes unchanged, because this helper adds no boundary around it.
  */
@@ -243,6 +244,7 @@ export function evaluateField(
 ): readonly FieldError[] {
 	const errors: FieldError[] = []
 	const rule = field.rule
+	const hasSentence = field.message !== undefined && field.message !== ''
 
 	if (value === undefined || (field.control === 'list' && isArray(value) && value.length === 0)) {
 		if (rule?.required === true && appliesRule(field.control, 'required')) {
@@ -301,7 +303,7 @@ export function evaluateField(
 			if (failed) {
 				const error = createFieldError(field, constraint, undefined, messages)
 				errors.push(
-					field.control === 'list'
+					field.control === 'list' && !hasSentence
 						? Object.freeze({ ...error, message: `${JSON.stringify(entry)}: ${error.message}` })
 						: error,
 				)
@@ -319,13 +321,15 @@ export function evaluateField(
 		errors.push(createFieldError(field, 'integer', undefined, messages))
 	}
 
+	const reported = hasSentence ? errors.slice(0, 1) : errors
+
 	if (rule.custom !== undefined) {
 		const result = rule.custom(value, values)
 
-		if (isString(result)) errors.push(Object.freeze({ field: field.name, message: result }))
+		if (isString(result)) reported.push(Object.freeze({ field: field.name, message: result }))
 	}
 
-	return Object.freeze(errors)
+	return Object.freeze(reported)
 }
 
 /**
@@ -500,7 +504,8 @@ export function formatMessage(
  * @returns A frozen {@link FieldError} carrying the field's name, the resolved text, and the rule.
  *
  * @remarks
- * A `custom` validator and the form's `invalidate` method both report a message of their own
+ * A field's own `message` is returned verbatim before `messages` and {@link RULE_MESSAGES} are
+ * read. A `custom` validator and the form's `invalidate` method both report a message of their own
  * under no rule name, so neither builds its failure here.
  *
  * @example
@@ -516,7 +521,11 @@ export function createFieldError(
 	limit: number | string | undefined,
 	messages?: Readonly<Partial<Record<FieldRuleName, string>>>,
 ): FieldError {
-	return Object.freeze({ field: field.name, message: formatMessage(rule, limit, messages), rule })
+	const message =
+		field.message !== undefined && field.message !== ''
+			? field.message
+			: formatMessage(rule, limit, messages)
+	return Object.freeze({ field: field.name, message, rule })
 }
 
 /**
@@ -549,6 +558,7 @@ export function serializeForm(schema: FormSchema): JSONRecord {
 
 		if (field.label !== undefined) entry.label = field.label
 		if (field.help !== undefined) entry.help = field.help
+		if (field.message !== undefined) entry.message = field.message
 		if (field.group !== undefined) entry.group = field.group
 		if (field.hidden !== undefined) entry.hidden = field.hidden
 		if (field.disabled !== undefined) entry.disabled = field.disabled

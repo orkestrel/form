@@ -54,7 +54,7 @@ worked through in [Controls](#controls).
 | `FormSchema`    | interface | `{ name?, label?, help?, groups?, fields }`                                                                                                                                                   | Describes everything a form asks.                                                             |
 | `FormGroup`     | interface | `{ name, label, help? }`                                                                                                                                                                      | Represents a named section of a form.                                                         |
 | `FormField`     | type      | `TextField \| EditorField \| PasswordField \| NumberField \| DateField \| TimeField \| DatetimeField \| ColorField \| ConfirmField \| SelectField \| CheckboxField \| ListField \| FileField` | Represents any field a schema can declare.                                                    |
-| `FieldBase`     | interface | `{ name, label?, help?, group?, hidden?, disabled?, locked?, rule?, meta? }`                                                                                                                  | Declares what every field carries, whatever its control.                                      |
+| `FieldBase`     | interface | `{ name, label?, help?, message?, group?, hidden?, disabled?, locked?, rule?, meta? }`                                                                                                        | Declares what every field carries, whatever its control.                                      |
 | `FieldControl`  | type      | `'text' \| 'editor' \| 'password' \| 'number' \| 'date' \| 'time' \| 'datetime' \| 'color' \| 'confirm' \| 'select' \| 'checkbox' \| 'list' \| 'file'`                                        | Names the control a field presents to the person answering it.                                |
 | `FieldChoice`   | interface | `{ value, label, help?, disabled? }`                                                                                                                                                          | Represents one option a `select` or `checkbox` field offers.                                  |
 | `TextField`     | interface | `{ control, default?, placeholder? }`                                                                                                                                                         | Represents a single line of text.                                                             |
@@ -243,7 +243,7 @@ that projects a native `form` into a schema and answer set.
 | `isFormControl`        | function  | `(value: unknown) => value is FormControl`                                                                                                                                                                                   | Checks whether a value is a native answer control.                                          |
 | `matchesFormControls`  | function  | `(field: FormField, controls: readonly FormControl[]) => boolean`                                                                                                                                                            | Checks a native control population against a field's declared value shape.                  |
 | `matchesNativeNumber`  | function  | `(control: FormControl, value: FieldValue \| undefined) => boolean`                                                                                                                                                          | Checks whether a numeric control's own text already parses to the document's number.        |
-| `readNativeMessages`   | function  | `(control: FormControl, errors: readonly FieldError[]) => readonly string[]`                                                                                                                                                 | Reads native constraint messages not already reported by document rules.                    |
+| `readNativeMessages`   | function  | `(control: FormControl, errors: readonly FieldError[], message?: string) => readonly string[]`                                                                                                                               | Reads native constraint messages not already reported by document rules.                    |
 | `readFormControls`     | function  | `(field: FormField, controls: readonly FormControl[]) => FieldValue \| undefined`                                                                                                                                            | Reads one compatible native population using the document's blank-to-absence semantics.     |
 | `resetFormControls`    | function  | `(controls: readonly Element[]) => void`                                                                                                                                                                                     | Returns native controls to the defaults their markup declares, as a native form reset does. |
 | `readLabelText`        | function  | `(element: Element) => string \| undefined`                                                                                                                                                                                  | Reads the person-visible label text of an element without nested answer controls.           |
@@ -549,9 +549,11 @@ const topics: CheckboxField = {
 `ListField` holds an ordered array of free-text strings, including duplicates. `required` rejects
 absence and an empty array. `minimum` and `maximum` are nonnegative integer entry counts; the
 minimum cannot exceed `LIST_LIMIT`, and a required list cannot have a zero maximum. String rules
-check each entry. Their messages prefix the failing value, quoted with JSON escaping, and retain
-the rule name for native-message deduplication. Failures appear in rule order, then entry order.
-`custom` runs once against the whole array, after the named rules.
+check each entry. Without `FieldBase.message`, their messages prefix the failing value, quoted with
+JSON escaping, and retain the rule name for native-message deduplication; failures appear in rule
+order, then entry order. With `FieldBase.message`, the first failed named rule reports that
+sentence verbatim with no entry prefix. `custom` runs once against the whole array, after the named
+rules.
 
 Declare a recipient list with an email constraint.
 
@@ -873,6 +875,11 @@ evaluateField(to, 'ada@example.com, nope', {})
 replacement is substituted with the rule's operand exactly as it is in `RULE_MESSAGES`. `custom` is
 absent from `FieldRuleName` because a custom rule supplies its own message and nothing keyed by a
 rule name would ever be read for it.
+
+`FieldBase.message` is one sentence for one field. It outranks `FormOptions.messages` and
+`RULE_MESSAGES`, is used verbatim with no `{limit}` substitution and no entry prefix, and a field
+that declares it reports its first failed named rule alone. A `custom` validator and `invalidate`
+keep their own words.
 
 ### Patterns and where trust lives
 
@@ -1761,6 +1768,8 @@ const binding = createFormBinding(element, model, {
 Native and document validation remain distinct sources. A named rule's message replaces feedback
 for that native constraint. Required, bounds, length, step, pattern, email, and URL failures match
 by rule identity, never localized text. A lone uncovered failure keeps the platform's message.
+A field that declares `message` shows that sentence for every native constraint and for bad input,
+one time, beside any authored custom validity.
 Competing native failures receive separate constraint-specific sentences, so an uncovered failure
 cannot repeat a covered rule's sentence. Authored custom validity retains its exact text, and bad
 input retains a failure message. Native step feedback does not assume a zero step base.
@@ -2342,7 +2351,7 @@ next change knows what it is reopening. `Layer` names who owns the concept, and 
 | File bytes                             | host          | A `file` value is names. Bytes are a transport concern with a host-specific representation, and putting them in the document would make the document unserializable.                                                                                                                  |
 | Async validation                       | host          | Every rule here is synchronous, so `errors` stays current after every mutation. An async check is the host's attempt, reported through `invalidate` on refusal — `submit` is the commit, never the attempt.                                                                           |
 | Validation timing and debounce         | host          | `errors` is current after every mutation, so when to _show_ it is policy over `touched` and the host's own timers rather than a mode inside the form.                                                                                                                                 |
-| Warnings and first-error-only modes    | host          | Every failure is an error and `errors` carries all of them in order. A severity axis, or a switch that reports only the first, is display policy applied over that list.                                                                                                              |
+| Warnings and first-error-only modes    | host          | Every failure is an error and `errors` carries all of them in order, except that a field declaring `FieldBase.message` reports its first failed named rule alone. A severity axis, or a form-wide switch that reports only the first, is display policy applied over that list.       |
 | Server-error bags                      | host          | A map of field names to server messages is a loop over `invalidate`, which already holds one external failure per field and drops it when the field is refilled.                                                                                                                      |
 | Form-level validators                  | seam          | A rule about the form as a whole. `custom` already reads every answer, so the same check runs today attached to the field it would fail.                                                                                                                                              |
 | Address lists                          | seam          | `ListField` holds free-text arrays; its `email` rule checks every address and names failures.                                                                                                                                                                                         |
@@ -2353,7 +2362,7 @@ next change knows what it is reopening. `Layer` names who owns the concept, and 
 | Undo and history                       | host          | The form holds live answers and `baseline` holds acknowledged answers. A history stack and its retention policy belong to the host.                                                                                                                                                   |
 | Schema migration                       | host          | Versioning a stored schema and moving old answers onto a new one is the host's data problem. `parseForm` and `parseValues` are the gates on each side of it.                                                                                                                          |
 | Trim and normalize                     | binding       | The form stores what it is given. Trimming, case folding, and Unicode normalization belong to the binding, and `matchesAnswer` is where a value that is blank after trimming becomes absence.                                                                                         |
-| Localization                           | host          | `FormOptions.messages` replaces a rule's copy, and `label` and `help` are the schema author's strings. Locale selection, plurals, and message catalogs are the host's.                                                                                                                |
+| Localization                           | host          | `FormOptions.messages` replaces a rule's copy, and `label`, `help`, and `message` are the schema author's strings. Locale selection, plurals, and message catalogs are the host's.                                                                                                    |
 | Value localization                     | binding       | A `date` value is the control's own ISO string and a `number` is a number. Reading `31/12/2026` or `1.234,5` from a person is the binding's parse, and it fills the parsed value.                                                                                                     |
 | Group and choice `meta`                | out           | `meta` is on `FieldBase` alone, because a field carrier is what the first consumer asked for. The exact guards refuse it on `FormGroup` and `FieldChoice` until one asks.                                                                                                             |
 | Constraint-API binding                 | `src/browser` | Reflecting `required` and `minimum` onto real elements, and reading `validity` back, is binding work. It belongs where the elements are.                                                                                                                                              |

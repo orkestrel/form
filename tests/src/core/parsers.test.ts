@@ -446,6 +446,28 @@ describe('wire round trip', () => {
 		expect(parseValues(expected, { ...values, unknown: 'refused' })).toBeUndefined()
 		expect(parseValues(expected, valuesWire)).toStrictEqual(values)
 	})
+
+	it('round-trips field message through serializeForm and parseForm including an empty string', () => {
+		const schema: FormSchema = {
+			fields: [
+				{
+					control: 'text',
+					name: 'vessel',
+					message: 'Enter the name of the vessel.',
+					rule: { required: true },
+				},
+				{ control: 'text', name: 'blank', message: '' },
+				{ control: 'text', name: 'plain' },
+			],
+		}
+		const wire: unknown = roundTripJSON(serializeForm(schema))
+		const parsed = parseForm(wire)
+
+		expect(parsed).toEqual(schema)
+		expect(parsed?.fields[0]?.message).toBe('Enter the name of the vessel.')
+		expect(parsed?.fields[1]?.message).toBe('')
+		expect(Object.hasOwn(parsed?.fields[2] ?? {}, 'message')).toBe(false)
+	})
 })
 
 describe('answer parking', () => {

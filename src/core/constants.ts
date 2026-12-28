@@ -23,6 +23,7 @@ export const FIELD_BASE_KEYS: readonly string[] = Object.freeze([
 	'name',
 	'label',
 	'help',
+	'message',
 	'group',
 	'hidden',
 	'disabled',

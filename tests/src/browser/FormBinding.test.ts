@@ -2107,4 +2107,121 @@ describe('native binding', () => {
 			abandoned.destroy()
 		}
 	})
+
+	it('shows a field sentence one time in feedback and summary when a rule and a native constraint fail together', () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{
+						name: 'count',
+						label: 'Count',
+						control: 'number',
+						message: 'Enter an even number from 5 up.',
+						rule: { minimum: 5 },
+					},
+				],
+			},
+			'<form><input name="count" type="number" min="5" step="2"><div data-summary></div></form>',
+		)
+		fixture.binding.destroy()
+		const summary = requireValue(fixture.element.querySelector<HTMLElement>('[data-summary]'))
+		const binding = createFormBinding(fixture.element, fixture.document, { summary })
+		try {
+			editNativeAnswer(fixture.host, 'count', '2')
+			fixture.document.touch('count')
+			const input = readNativeInput(fixture.host, 'count')
+			const feedback = requireValue(fixture.host.querySelector('[data-form-feedback="count"]'))
+			const items = Array.from(summary.querySelectorAll('li'), (entry) => entry.textContent)
+
+			expect(input.validity.rangeUnderflow).toBe(true)
+			expect(input.validity.stepMismatch).toBe(true)
+			expect(feedback.textContent).toBe('Enter an even number from 5 up.')
+			expect(items).toStrictEqual(['Count: Enter an even number from 5 up.'])
+		} finally {
+			binding.destroy()
+			fixture.destroy()
+		}
+	})
+
+	it('shows a field sentence one time in feedback and summary across a failed radio group', () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{
+						name: 'plan',
+						label: 'Plan',
+						control: 'select',
+						message: 'Choose a plan.',
+						choices: [
+							{ value: 'free', label: 'Free' },
+							{ value: 'pro', label: 'Pro' },
+						],
+					},
+				],
+			},
+			'<form><input type="radio" name="plan" value="free" required><input type="radio" name="plan" value="pro"><div data-summary></div></form>',
+		)
+		fixture.binding.destroy()
+		const summary = requireValue(fixture.element.querySelector<HTMLElement>('[data-summary]'))
+		const binding = createFormBinding(fixture.element, fixture.document, { summary })
+		try {
+			fixture.document.touch('plan')
+			const radios = Array.from(
+				fixture.element.querySelectorAll<HTMLInputElement>('input[name="plan"]'),
+			)
+			const feedback = requireValue(fixture.host.querySelector('[data-form-feedback="plan"]'))
+			const items = Array.from(summary.querySelectorAll('li'), (entry) => entry.textContent)
+
+			expect(radios.every((radio) => radio.validity.valueMissing)).toBe(true)
+			expect(feedback.textContent).toBe('Choose a plan.')
+			expect(items).toStrictEqual(['Plan: Choose a plan.'])
+		} finally {
+			binding.destroy()
+			fixture.destroy()
+		}
+	})
+
+	it('shows a field sentence one time for native bad input beside custom, invalidate, and authored validity', async () => {
+		const fixture = createNativeFormFixture(
+			{
+				fields: [
+					{
+						name: 'age',
+						label: 'Age',
+						control: 'number',
+						message: 'Enter a whole number.',
+						rule: { custom: () => 'Custom check.' },
+					},
+				],
+			},
+			'<form><input name="age" type="number" min="5"><div data-summary></div></form>',
+		)
+		fixture.binding.destroy()
+		const summary = requireValue(fixture.element.querySelector<HTMLElement>('[data-summary]'))
+		const binding = createFormBinding(fixture.element, fixture.document, { summary })
+		try {
+			const age = readNativeInput(fixture.host, 'age')
+			await userEvent.click(age)
+			await userEvent.keyboard('-')
+			age.setCustomValidity('Authored check.')
+			fixture.document.invalidate('age', 'Server check.')
+			fixture.document.touch('age')
+
+			const feedback = requireValue(fixture.host.querySelector('[data-form-feedback="age"]'))
+			const items = Array.from(summary.querySelectorAll('li'), (entry) => entry.textContent)
+
+			expect(feedback.textContent).toBe(
+				'Custom check.\nServer check.\nAuthored check.\nEnter a whole number.',
+			)
+			expect(items).toStrictEqual([
+				'Age: Custom check.',
+				'Age: Server check.',
+				'Age: Authored check.',
+				'Age: Enter a whole number.',
+			])
+		} finally {
+			binding.destroy()
+			fixture.destroy()
+		}
+	})
 })

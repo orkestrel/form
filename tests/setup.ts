@@ -1060,6 +1060,23 @@ export const REFUSAL_SUBJECTS: readonly MatrixSubject[] = Object.freeze([
 	),
 ])
 
+/** Lists every condition column of `tests/fixtures/matrices/sentence.md` with its values. */
+export const SENTENCE_AXES: Readonly<Record<string, readonly string[]>> = Object.freeze({
+	source: Object.freeze(['message', 'messages', 'default']),
+	failure: Object.freeze([
+		'one-rule',
+		'two-rules',
+		'native',
+		'rule-and-native',
+		'custom',
+		'invalidate',
+		'authored',
+	]),
+})
+
+/** Lists every driven subject of `tests/fixtures/matrices/sentence.md`. */
+export const SENTENCE_SUBJECTS: readonly MatrixSubject[] = buildMatrixSubjects(SENTENCE_AXES)
+
 /** Lists every condition column of `tests/fixtures/matrices/projection.md` with its values. */
 export const PROJECTION_AXES: Readonly<Record<string, readonly string[]>> = Object.freeze({
 	control: Object.freeze([

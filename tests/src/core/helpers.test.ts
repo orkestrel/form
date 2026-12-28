@@ -1,4 +1,9 @@
-import { createListValidator, failSerialization, createFailureSchema } from '../../setup.js'
+import {
+	createListValidator,
+	createSequenceValidator,
+	failSerialization,
+	createFailureSchema,
+} from '../../setup.js'
 import type {
 	FieldControl,
 	FieldRuleName,
@@ -214,6 +219,40 @@ describe('createFieldError', () => {
 
 	it('returns a frozen error', () => {
 		expect(Object.isFrozen(createFieldError(field, 'email', undefined))).toBe(true)
+	})
+
+	it('returns a field message verbatim before rule overrides and default copy without limit substitution', () => {
+		const worded: FormField = {
+			control: 'text',
+			name: 'vessel',
+			message: 'Enter at least {limit} letters for the vessel.',
+		}
+
+		expect(createFieldError(worded, 'minimum', 5, { minimum: 'Need {limit}' })).toStrictEqual({
+			field: 'vessel',
+			message: 'Enter at least {limit} letters for the vessel.',
+			rule: 'minimum',
+		})
+		expect(createFieldError(worded, 'required', undefined)).toStrictEqual({
+			field: 'vessel',
+			message: 'Enter at least {limit} letters for the vessel.',
+			rule: 'required',
+		})
+	})
+
+	it('falls back from an empty field message to rule overrides and default copy', () => {
+		const blank: FormField = { control: 'text', name: 'vessel', message: '' }
+
+		expect(createFieldError(blank, 'minimum', 5, { minimum: 'Need {limit}' })).toStrictEqual({
+			field: 'vessel',
+			message: 'Need 5',
+			rule: 'minimum',
+		})
+		expect(createFieldError(blank, 'minimum', 5)).toStrictEqual({
+			field: 'vessel',
+			message: 'Must be at least 5',
+			rule: 'minimum',
+		})
 	})
 })
 
@@ -796,6 +835,76 @@ describe('evaluateField', () => {
 			'Use 0.25, then 0.25',
 		)
 	})
+
+	it('reports only the first failed named rule for a field with message and still runs custom', () => {
+		expect(
+			evaluateField(
+				{
+					control: 'text',
+					name: 'email',
+					message: 'Enter your email address.',
+					rule: {
+						minimum: 5,
+						email: true,
+						custom: () => 'That domain is blocked.',
+					},
+				},
+				'ab',
+				{},
+				{ minimum: 'Too short', email: 'Bad email' },
+			),
+		).toStrictEqual([
+			{ field: 'email', message: 'Enter your email address.', rule: 'minimum' },
+			{ field: 'email', message: 'That domain is blocked.' },
+		])
+	})
+
+	it('omits the list entry prefix and stops at the first named failure for a list field with message', () => {
+		const field: FormField = {
+			control: 'list',
+			name: 'to',
+			message: 'Enter valid email addresses.',
+			rule: {
+				required: true,
+				minimum: 2,
+				pattern: '^harbor',
+				email: true,
+				custom: createSequenceValidator(['Add a colleague too.']),
+			},
+		}
+
+		expect(evaluateField(field, [], {})).toStrictEqual([
+			{ field: 'to', message: 'Enter valid email addresses.', rule: 'required' },
+			{ field: 'to', message: 'Add a colleague too.' },
+		])
+		expect(evaluateField(field, ['bad', 'worse'], {})).toStrictEqual([
+			{ field: 'to', message: 'Enter valid email addresses.', rule: 'pattern' },
+			{ field: 'to', message: 'Add a colleague too.' },
+		])
+	})
+
+	it('treats an empty field message as absent across multi-rule and list evaluation', () => {
+		const text: FormField = {
+			control: 'text',
+			name: 'email',
+			message: '',
+			rule: { minimum: 5, email: true },
+		}
+		const list: FormField = {
+			control: 'list',
+			name: 'to',
+			message: '',
+			rule: { email: true },
+		}
+
+		expect(evaluateField(text, 'ab', {}, { minimum: 'Need {limit}' })).toStrictEqual([
+			{ field: 'email', message: 'Need 5', rule: 'minimum' },
+			{ field: 'email', message: 'Must be a valid email address', rule: 'email' },
+		])
+		expect(evaluateField(list, ['bad'], {})).toStrictEqual([
+			{ field: 'to', message: '"bad": Must be a valid email address', rule: 'email' },
+		])
+	})
 })
 
 describe('form helpers', () => {
@@ -1022,6 +1131,73 @@ describe('form helpers', () => {
 		const fields = serialized.fields
 
 		expect(fields).toEqual([{ control: 'text', name: 'name' }])
+	})
+
+	it('serializes field message including an empty string and omits it when absent', () => {
+		const serialized = serializeForm({
+			fields: [
+				{ control: 'text', name: 'vessel', message: 'Enter the name of the vessel.' },
+				{ control: 'text', name: 'blank', message: '' },
+				{ control: 'text', name: 'plain' },
+			],
+		})
+
+		expect(serialized).toEqual({
+			fields: [
+				{ control: 'text', name: 'vessel', message: 'Enter the name of the vessel.' },
+				{ control: 'text', name: 'blank', message: '' },
+				{ control: 'text', name: 'plain' },
+			],
+		})
+	})
+
+	it('enforces STRING_LIMIT on field message and accepts an empty message in auditSchema', () => {
+		expect(
+			auditSchema({
+				fields: [{ control: 'text', name: 'blank', message: '' }],
+			}),
+		).toStrictEqual([])
+		expect(
+			auditSchema({
+				fields: [{ control: 'text', name: 'atLimit', message: 'x'.repeat(STRING_LIMIT) }],
+			}),
+		).toStrictEqual([])
+		expect(
+			auditSchema({
+				fields: [{ control: 'text', name: 'overLimit', message: 'x'.repeat(STRING_LIMIT + 1) }],
+			}),
+		).toStrictEqual([`Schema contains a string longer than ${STRING_LIMIT}`])
+	})
+
+	it('keeps Form errors, custom, and invalidate aligned with field message', () => {
+		const form = new Form(
+			{
+				fields: [
+					{
+						control: 'text',
+						name: 'vessel',
+						message: 'Enter the name of the vessel.',
+						rule: { required: true, minimum: 3, custom: () => 'Custom check failed.' },
+					},
+					{
+						control: 'text',
+						name: 'email',
+						message: 'Enter your email address.',
+						rule: { required: true, email: true },
+					},
+				],
+			},
+			{ messages: { required: 'Form-wide required' } },
+		)
+
+		form.invalidate('vessel', 'Server refused vessel.')
+
+		expect(form.errors).toStrictEqual([
+			{ field: 'vessel', message: 'Enter the name of the vessel.', rule: 'required' },
+			{ field: 'vessel', message: 'Custom check failed.' },
+			{ field: 'email', message: 'Enter your email address.', rule: 'required' },
+			{ field: 'vessel', message: 'Server refused vessel.' },
+		])
 	})
 
 	it('extracts referenced groups in first-reference field order', () => {
